@@ -13,6 +13,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 os.environ.setdefault("DATABASE_URL", "sqlite:///./test.db")
 
 from app.api.routes.inflow import bp as inflow_bp
+from app.services.inflow_read_policy import BACKGROUND_ORDER_READ_TIMEOUT
 from app.services.inflow_service import InflowService
 from app.utils.webhook_security import verify_webhook_signature
 from app.utils.exceptions import ValidationError
@@ -40,6 +41,9 @@ class _FakeDb:
         return _FakeQuery(self._active_webhooks)
 
     def commit(self):
+        return None
+
+    def rollback(self):
         return None
 
 
@@ -181,6 +185,7 @@ def test_sync_recent_orders_filters_for_started_inventory_status():
         "inventory_status": "started",
         "count": 3,
         "skip": 0,
+        "timeout": BACKGROUND_ORDER_READ_TIMEOUT,
     }
     assert [order["orderNumber"] for order in matches] == ["TH-1"]
 
