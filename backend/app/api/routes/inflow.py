@@ -7,7 +7,11 @@ import logging
 import uuid
 import json
 
+import httpx
+
 from app.database import get_db
+from app.services.inflow_order_retry_service import InflowOrderRetryService
+from app.services.inflow_read_policy import is_retryable_read_error, retry_after_seconds
 from app.services.inflow_service import InflowService
 from app.services.order_service import OrderService
 from app.services.background_tasks import BackgroundTaskService
@@ -150,6 +154,7 @@ def inflow_webhook():
                 .all()
                 if w.secret
             ]
+            db.rollback()  # Release the read transaction before contacting InFlow.
             if (
                 settings.inflow_webhook_secret
                 and settings.inflow_webhook_secret not in secrets
@@ -215,21 +220,14 @@ def inflow_webhook():
                 or payload.get("OrderNumber")
             )
 
-            sales_order_id = None
-            if not order_number:
-                sales_order_id = (
-                    order_data.get("salesOrderId")
-                    or order_data.get("sales_order_id")
-                    or order_data.get("SalesOrderId")
-                    or order_data.get("id")
-                    or payload.get("salesOrderId")
-                    or payload.get("id")
-                )
-
-                if sales_order_id:
-                    logger.info(
-                        f"Found salesOrderId: {sales_order_id}, will attempt to fetch order details"
-                    )
+            sales_order_id = (
+                order_data.get("salesOrderId")
+                or order_data.get("sales_order_id")
+                or order_data.get("SalesOrderId")
+                or payload.get("salesOrderId")
+            )
+            if not order_number and not sales_order_id:
+                sales_order_id = order_data.get("id") or payload.get("id")
 
             if not order_number and not sales_order_id:
                 logger.warning(
@@ -245,14 +243,25 @@ def inflow_webhook():
             inflow_service = InflowService()
             order_service = OrderService(db)
 
-            inflow_order = None
-            if order_number:
-                inflow_order = inflow_service.get_order_by_number_sync(order_number)
-            if not inflow_order and sales_order_id:
-                logger.info(
-                    f"Attempting to fetch order using salesOrderId: {sales_order_id}"
+            try:
+                inflow_order = None
+                if order_number:
+                    inflow_order = inflow_service.get_order_by_number_sync(order_number)
+                if not inflow_order and sales_order_id:
+                    inflow_order = inflow_service.get_order_by_id_sync(str(sales_order_id))
+            except httpx.HTTPError as error:
+                if not is_retryable_read_error(error):
+                    raise
+                InflowOrderRetryService(db).enqueue(
+                    sales_order_id=str(sales_order_id) if sales_order_id else None,
+                    order_number=str(order_number) if order_number else None,
+                    delay=retry_after_seconds(error),
                 )
-                inflow_order = inflow_service.get_order_by_id_sync(str(sales_order_id))
+                logger.warning(
+                    "InFlow webhook lookup queued: order=%s error=%s",
+                    sales_order_id or order_number, type(error).__name__,
+                )
+                return _webhook_json("queued", "Order lookup queued for retry", 200)
 
             if not inflow_order:
                 identifier = order_number or sales_order_id

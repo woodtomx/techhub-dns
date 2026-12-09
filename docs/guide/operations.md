@@ -302,6 +302,16 @@ content = sharepoint_service.download_file(subfolder, filename)
 exists = sharepoint_service.file_exists(subfolder, filename)
 ```
 
+## InFlow orders missing after picking
+
+SuperApp imports an order when InFlow reports `inventoryStatus=started` and supplies pick lines. A healthy webhook imports it immediately. A webhook whose order lookup times out or receives a transient error returns HTTP 200 with `status=queued` after saving the lookup to the database. Duplicate failures for the same InFlow sales-order ID share a pending row. Older webhook formats can identify an order by order number.
+
+The Always-on scheduler checks for due lookups every 30 seconds. It fetches the current order and applies the normal import rules. An order that was unpicked or fulfilled in the meantime is skipped. Background reads have a 15-second read timeout. The job makes up to four attempts, with retry delays of 30, 60, and 120 seconds, extended when InFlow supplies a later `Retry-After`. A worker interruption leaves a claim that can be retried after five minutes. The regular bulk poll still runs on its configured cadence and retries transient page reads up to twice. If InFlow asks it to wait more than 15 seconds via `Retry-After`, it ends the current pass.
+
+Search the PythonAnywhere web log for `InFlow webhook lookup queued` and the Always-on log for `InFlow order lookup deferred`, `InFlow order retry completed`, or `InFlow order retry stopped`. The logs include the InFlow identifier, attempt, and outcome. Check the order's first `picked` history entry for its import time. Compare the order's latest InFlow status and pick lines if retries end without an import.
+
+Apply the `0027_inflow_order_retries` migration before reloading the web application. Restart the target Always-on scheduler after deploying so it loads the retry job. In dev, use an isolated database and a simulated lookup timeout to verify recovery after the scheduler restarts. Confirm a duplicate webhook and the backup poll can run without creating a second order row.
+
 ## Admin Dashboard
 
 ### Overview
