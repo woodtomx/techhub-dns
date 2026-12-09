@@ -5,6 +5,7 @@ from app.models.teams_notification import TeamsNotification, NotificationStatus
 from app.models.teams_config import TeamsConfig
 
 from app.models.inflow_webhook import InflowWebhook, WebhookStatus
+from app.models.inflow_order_retry import InflowOrderRetry
 from app.models.delivery_run import DeliveryRun, VehicleEnum, DeliveryRunStatus
 from app.models.vehicle_checkout import VehicleCheckout
 from app.models.user import User
@@ -31,6 +32,7 @@ __all__ = [
     "TeamsConfig",
     "InflowWebhook",
     "WebhookStatus",
+    "InflowOrderRetry",
     "DeliveryRun",
     "VehicleEnum",
     "DeliveryRunStatus",

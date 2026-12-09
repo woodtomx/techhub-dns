@@ -7,6 +7,11 @@ from datetime import datetime
 import time
 from sqlalchemy.orm import Session
 from app.config import settings
+from app.services.inflow_read_policy import (
+    BACKGROUND_ORDER_READ_TIMEOUT,
+    is_retryable_read_error,
+    retry_after_seconds,
+)
 from app.utils.pdf_helpers import filter_picklines
 
 logger = logging.getLogger(__name__)
@@ -1474,6 +1479,8 @@ class InflowService:
         skip: int = 0,
         sort: str = "orderDate",
         sort_desc: bool = True,
+        *,
+        timeout: httpx.Timeout | float = 5.0,
     ) -> List[Dict[str, Any]]:
         """Fetch orders from Inflow API (sync version)"""
         url = f"{self.base_url}/{self.company_id}/sales-orders"
@@ -1493,7 +1500,7 @@ class InflowService:
         if order_number:
             params["filter[orderNumber]"] = order_number
 
-        with httpx.Client() as client:
+        with httpx.Client(timeout=timeout) as client:
             response = client.get(url, params=params, headers=self.headers)
             response.raise_for_status()
             data = response.json()
@@ -1505,9 +1512,11 @@ class InflowService:
             else:
                 return []
 
-    def get_order_by_number_sync(self, order_number: str) -> Optional[Dict[str, Any]]:
+    def get_order_by_number_sync(
+        self, order_number: str, *, timeout: httpx.Timeout | float = 5.0
+    ) -> Optional[Dict[str, Any]]:
         """Fetch a specific order by order number (sync version)"""
-        orders = self.fetch_orders_sync(order_number=order_number, count=1)
+        orders = self.fetch_orders_sync(order_number=order_number, count=1, timeout=timeout)
         if orders:
             return orders[0]
         return None
@@ -1519,11 +1528,24 @@ class InflowService:
         matches = []
 
         for page in range(max_pages):
-            orders = self.fetch_orders_sync(
-                inventory_status="started",
-                count=per_page,
-                skip=page * per_page,
-            )
+            for attempt in range(3):
+                try:
+                    orders = self.fetch_orders_sync(
+                        inventory_status="started",
+                        count=per_page,
+                        skip=page * per_page,
+                        timeout=BACKGROUND_ORDER_READ_TIMEOUT,
+                    )
+                    break
+                except httpx.HTTPError as error:
+                    delay = max(2 ** attempt, retry_after_seconds(error))
+                    if attempt == 2 or delay > 15 or not is_retryable_read_error(error):
+                        raise
+                    logger.warning(
+                        "Retrying InFlow order list page %s after %s (delay=%.1fs)",
+                        page + 1, type(error).__name__, delay,
+                    )
+                    time.sleep(delay)
 
             for order in orders:
                 if self.is_started_and_picked(order):
@@ -1536,14 +1558,16 @@ class InflowService:
 
         return matches
 
-    def get_order_by_id_sync(self, sales_order_id: str) -> Optional[Dict[str, Any]]:
+    def get_order_by_id_sync(
+        self, sales_order_id: str, *, timeout: httpx.Timeout | float = 5.0
+    ) -> Optional[Dict[str, Any]]:
         """Fetch a specific order by sales order ID (sync version)"""
         url = f"{self.base_url}/{self.company_id}/sales-orders/{sales_order_id}"
         params = {
             "include": "pickLines.product,shipLines,packLines.product,lines.product,lines"
         }
 
-        with httpx.Client() as client:
+        with httpx.Client(timeout=timeout) as client:
             try:
                 response = client.get(url, params=params, headers=self.headers)
                 response.raise_for_status()

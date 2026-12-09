@@ -16,6 +16,9 @@ from app.services.compatibility_publisher_service import (
 from app.models.inflow_webhook import InflowWebhook, WebhookStatus
 from app.config import settings
 from app.api.routes.inflow import _run_inflow_sync
+from app.api.routes.orders import _broadcast_orders_sync
+from app.services.inflow_order_retry_service import InflowOrderRetryService
+from app.utils.broadcast_dedup import broadcast_dedup
 import logging
 import threading
 
@@ -41,6 +44,17 @@ def sync_pending_delivery_proofs() -> None:
             logger.info("Inflow delivery proof retry pass: attempted=%s", attempted)
     except Exception:
         logger.exception("Inflow delivery proof retry pass failed")
+    finally:
+        db.close()
+
+
+def sync_pending_inflow_orders() -> None:
+    db = get_db_session()
+    try:
+        if InflowOrderRetryService(db).process_pending():
+            broadcast_dedup.request_broadcast(_broadcast_orders_sync)
+    except Exception:
+        logger.exception("InFlow order retry pass failed")
     finally:
         db.close()
 
@@ -460,6 +474,11 @@ def start_scheduler():
     scheduler.add_job(
         sync_pending_delivery_proofs, trigger=IntervalTrigger(seconds=60),
         id="delivery_proof_sync", name="Retry pending Inflow Proof of Delivery updates",
+        replace_existing=True, max_instances=1, coalesce=True,
+    )
+    scheduler.add_job(
+        sync_pending_inflow_orders, trigger=IntervalTrigger(seconds=30),
+        id="inflow_order_retries", name="Retry pending InFlow order lookups",
         replace_existing=True, max_instances=1, coalesce=True,
     )
     poll_interval = None
