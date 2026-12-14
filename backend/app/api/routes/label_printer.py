@@ -12,10 +12,11 @@ from app.services.print_job_service import emit_orders_update
 from app.utils.exceptions import ValidationError
 
 bp = Blueprint("label_printer", __name__, url_prefix="/api/system")
-DEV_ORIGIN = "https://dev-techhub.pythonanywhere.com"
+DEV_HOST = "dev-techhub.pythonanywhere.com"
+DEV_ORIGIN = f"https://{DEV_HOST}"
 ROOT = Path(__file__).resolve().parents[4]
-# Match the dev checkout in deploy-pythonanywhere.yml even if proxy headers are changed.
-DEV_CHECKOUT = ROOT.name == "techhub-dns-dev"
+# The deployment directory may be a link to a release directory.
+DEV_CHECKOUT = ROOT.name == "techhub-dns-dev" or ROOT == Path("/home/techhub/techhub-dns-dev").resolve()
 PC_FILES = (
     "SETUP.cmd", "PRINT-TEST-LABEL.cmd", "START-LABEL-AGENT.cmd",
     "label_agent.py", "native_printer.py", "requirements.txt", "READ-ME-FIRST.txt",
@@ -24,8 +25,15 @@ PC_FILES = (
 
 @bp.before_request
 def dev_only():
-    if not DEV_CHECKOUT or request.host_url.rstrip("/") != DEV_ORIGIN or is_dev_auth_bypass_enabled():
-        return jsonify(error="Printer pairing is only available on TechHub dev"), 404
+    # PythonAnywhere can forward external HTTPS over HTTP (see routes/auth.py).
+    # Check the exact host independently of the internal scheme. Admin writes
+    # still require the public HTTPS Origin and the PC uses a fixed HTTPS URL.
+    if request.host.lower() not in {DEV_HOST, f"{DEV_HOST}:443"}:
+        return jsonify(error="Open printer settings at https://dev-techhub.pythonanywhere.com/settings."), 404
+    if not DEV_CHECKOUT:
+        return jsonify(error="The dev web app is using an unexpected deployment folder. Check its startup command."), 404
+    if is_dev_auth_bypass_enabled():
+        return jsonify(error="Printer pairing requires normal TechHub sign-in. Local login bypass is enabled."), 404
     if request.method == "POST" and not request.is_json:
         return jsonify(error="Expected a JSON request"), 400
 

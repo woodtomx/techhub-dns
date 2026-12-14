@@ -415,8 +415,10 @@ and a sandbox barcode on the physical printer.
 
 ### Pair the dev label printer
 
-1. In [dev Settings](https://dev-techhub.pythonanywhere.com/settings), open
-   **Overview → FedEx label printer** as an admin. Choose **Download Windows agent**.
+1. Open [dev Settings](https://dev-techhub.pythonanywhere.com/settings) as an
+   admin on your laptop or another signed-in computer. **Overview → FedEx label
+   printer** should show **No PC paired** before setup, even when the print PC
+   is off. Choose **Download Windows agent** and transfer the ZIP to the print PC.
 2. Extract the ZIP in a fresh folder on the print PC. Leave the original picklist
    agent running. Close any earlier dev label window. Run `SETUP.cmd` and
    `PRINT-TEST-LABEL.cmd` to verify the QL-1110NWB before collecting jobs.
@@ -432,6 +434,10 @@ PythonAnywhere configuration changes, backend package installation or migration.
 The PC installs its own Python dependencies and uses Windows printing directly.
 The per-PC key is protected by Windows under the current account. Admins can
 choose **Disconnect PC** to revoke it. See the [workstation guide](ops/label_printer/READ-ME-FIRST.txt).
+
+If dev reports **Printer pairing is only available on TechHub dev** on the
+correct site, apply the [dev proxy fix](docs/setup/fedex-dev-push.md#printer-status-fix-for-pythonanywhere).
+After deployment, refresh Settings on the laptop. The Windows package is unchanged.
 
 The label-crop fix uses `techhub-label-crop-fix.patch` and
 [its detailed commit message](docs/setup/shipping-label-crop-fix-commit-message.txt).

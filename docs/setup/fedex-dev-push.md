@@ -4,6 +4,36 @@ These instructions use a normal Git commit followed by a push to `dev`. A push h
 no separate title or description: those belong to the **commit** you push.
 The supplied `COMMIT-MESSAGE.txt` contains both, ready to copy.
 
+## Printer status fix for PythonAnywhere
+
+Use this patch on dev after the printer pairing feature (commit `aa39f0fa`).
+If you already see the printer card on your laptop, you have the pairing feature.
+Save `techhub-printer-proxy-fix.patch` to Downloads, then open Git Bash.
+
+```bash
+cd ~/techhub-dns &&
+git switch dev &&
+test -z "$(git status --porcelain)" &&
+git pull --ff-only origin dev &&
+git apply --check --index "$HOME/Downloads/techhub-printer-proxy-fix.patch" &&
+git apply --index "$HOME/Downloads/techhub-printer-proxy-fix.patch" &&
+git diff --cached --name-only
+```
+
+Stop if a command fails. Check the eight staged paths before committing.
+
+```bash
+git commit -F docs/setup/label-printer-proxy-fix-commit-message.txt &&
+git push origin dev
+```
+
+Wait for **Deploy to PythonAnywhere → deploy-dev** to finish, then reload
+[Settings on your laptop](https://dev-techhub.pythonanywhere.com/settings).
+Under **Overview → FedEx label printer**, expect **No PC paired** or the current
+PC status. Complete the local print test on the PC before generating the
+ten-minute code on the laptop. Enter the code in `START-LABEL-AGENT.cmd` on
+the PC. Starting the agent collects all pending dev sandbox labels.
+
 ## Dev Brother pairing update
 
 For an existing dev clone that already includes the 4 × 6 fix, save

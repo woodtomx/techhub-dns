@@ -245,6 +245,20 @@ describe("Settings", () => {
         expect(within(key.parentElement!).getByText("Missing")).toBeInTheDocument();
     });
 
+    it("shows the dev API's printer setup error and recovers on refresh", async () => {
+        vi.stubGlobal("location", new URL("https://dev-techhub.pythonanywhere.com/settings"));
+        const reason = "The dev web app is using an unexpected deployment folder. Check its startup command.";
+        mockedSettingsApi.getLabelPrinter.mockRejectedValueOnce({ response: { status: 404, data: { error: reason } } })
+            .mockResolvedValue({ paired: false, online: false, pc: null, printer: null, last_seen: null,
+                pending: 1, expires_at: null, pairing_id: null });
+        renderWithProviders(<Settings />);
+        expect(await screen.findByText(reason)).toBeInTheDocument();
+        expect(screen.queryByText("Generate pairing code")).not.toBeInTheDocument();
+        fireEvent.click(screen.getByLabelText("Refresh label printer"));
+        expect(await screen.findByText("No PC paired")).toBeInTheDocument();
+        expect(screen.queryByText(reason)).not.toBeInTheDocument();
+    });
+
     it("pairs a dev printer, hides the used code and shows the checking PC", async () => {
         vi.stubGlobal("location", new URL("https://dev-techhub.pythonanywhere.com/settings"));
         const initial = {

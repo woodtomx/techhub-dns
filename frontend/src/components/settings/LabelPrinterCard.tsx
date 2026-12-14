@@ -13,7 +13,7 @@ export function LabelPrinterCard() {
     const [code, setCode] = useState<PrinterPairingCode | null>(null);
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState("");
-    const { data, isError, isFetching, refetch } = useQuery({
+    const { data, isError, error: statusError, isFetching, refetch } = useQuery({
         queryKey: ["settings", "label-printer"],
         queryFn: settingsApi.getLabelPrinter,
         refetchInterval: code ? 5000 : 15000,
@@ -60,7 +60,7 @@ export function LabelPrinterCard() {
                 </Button>
             </CardHeader>
             <CardContent className="space-y-4 text-sm">
-                {isError ? <p role="alert">Could not check the printer. Refresh to try again.</p> : !data ? <p>Checking printer…</p> : <>
+                {isError ? <p role="alert">{extractApiErrorMessage(statusError, "Could not check printer status. Refresh to try again.")}</p> : !data ? <p>Checking printer…</p> : <>
                     <div className="flex flex-wrap items-center justify-between gap-2">
                         <Badge variant={data.online ? "success" : "secondary"}>
                             {data.online ? "Agent online" : data.paired ? "Paired · offline" : "No PC paired"}
@@ -73,7 +73,7 @@ export function LabelPrinterCard() {
                         <p className="text-muted-foreground">Last check-in · {formatTimestamp(data.last_seen)}</p>
                         {!data.online && <p>Open START-LABEL-AGENT.cmd on the print PC.</p>}
                     </div> : <>
-                        <p>On the print PC, extract the ZIP, run SETUP.cmd and print a test label. Run START-LABEL-AGENT.cmd to enter the code.</p>
+                        <p>Generate the code here. On the print PC, extract the ZIP, run SETUP.cmd and PRINT-TEST-LABEL.cmd, then enter the code in START-LABEL-AGENT.cmd.</p>
                         {visibleCode ? <div role="status" className="space-y-1 rounded-lg border bg-muted/30 p-3">
                             <p className="select-all break-all font-mono text-lg font-semibold">{code.code}</p>
                             <p>Single use · Expires at {new Date(code.expires_at).toLocaleTimeString()}</p>

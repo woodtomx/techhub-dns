@@ -15,6 +15,7 @@ import pytest
 from flask import Flask, g, request
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
+from werkzeug.middleware.proxy_fix import ProxyFix
 
 os.environ.setdefault("DATABASE_URL", "sqlite+pysqlite:///:memory:")
 
@@ -47,6 +48,7 @@ def server(tmp_path, monkeypatch):
     monkeypatch.setattr(auth_middleware, "is_current_user_admin", lambda: g.user_id == "admin")
     monkeypatch.setattr(system.settings, "picklist_print_agent_token", None)
     app = Flask(__name__)
+    app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1, x_prefix=1)
     app.register_blueprint(routes.bp)
     app.register_blueprint(system.bp)
     register_error_handlers(app)
@@ -101,6 +103,37 @@ def seed(factory, *, environment="sandbox", label=True, bad_pdf=False):
         job_id = job.id
         db.commit()
         return job_id
+
+
+@pytest.mark.parametrize("forwarded_host", ["dev-techhub.pythonanywhere.com", "dev-techhub.pythonanywhere.com:443"])
+def test_pythonanywhere_proxy_supports_laptop_setup_and_separate_pc(server, forwarded_host):
+    client, _ = server
+    proxy = {"X-Forwarded-Proto": "http", "X-Forwarded-Host": forwarded_host}
+    laptop = {**BROWSER, **proxy}
+    pc = {**AGENT, **proxy}
+    response = client.get(ADMIN, base_url=ORIGIN, headers=laptop)
+    assert response.status_code == 200
+    assert response.json["paired"] is False
+    assert client.get(ADMIN + "/download", base_url=ORIGIN, headers=laptop).status_code == 200
+    response = client.post(ADMIN + "/code", base_url=ORIGIN, headers=laptop, json={})
+    assert response.status_code == 200
+    assert pair(client, response.json["code"], headers=pc).status_code == 200
+    assert post(client, headers=pc).json == {"job": None}
+    assert client.get(ADMIN, base_url=ORIGIN, headers=laptop).json["online"] is True
+
+
+def test_dev_proxy_still_rejects_other_hosts_untrusted_origins_and_local_bypass(server, monkeypatch):
+    client, _ = server
+    proxy = {"X-Forwarded-Proto": "http"}
+    for host in ("techhub.pythonanywhere.com", "dev-techhub.pythonanywhere.com.example.org",
+                 "dev-techhub.pythonanywhere.com:8080"):
+        headers = {**BROWSER, **proxy, "X-Forwarded-Host": host}
+        assert client.get(ADMIN, base_url=ORIGIN, headers=headers).status_code == 404
+    for origin in ("http://dev-techhub.pythonanywhere.com", "https://techhub.pythonanywhere.com", ""):
+        headers = {**BROWSER, **proxy, "Origin": origin}
+        assert client.post(ADMIN + "/code", base_url=ORIGIN, headers=headers, json={}).status_code == 403
+    monkeypatch.setattr(routes, "is_dev_auth_bypass_enabled", lambda: True)
+    assert client.get(ADMIN, base_url=ORIGIN, headers=BROWSER).status_code == 404
 
 
 def test_admin_and_dev_only(server, monkeypatch):

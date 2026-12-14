@@ -267,10 +267,14 @@ One internal `system_settings` row holds pairing hashes, PC and printer names,
 check-in time and the active job ID. The PC keeps its key under Windows user
 protection. Normal Settings responses and audit events omit the code and key.
 Admins can use **Disconnect PC** to revoke future requests. A print already
-submitted to Windows may still finish. Only one PC can pair at a time. The API
-requires the HTTPS dev origin and the `techhub-dns-dev` checkout used by the
-deployment workflow. A move to a different host or checkout requires updating
-the guards and agent URL. Production rollout is outside this sandbox setup.
+submitted to Windows may still finish. Only one PC can pair at a time.
+
+An admin can use Settings from a laptop before the Windows agent is installed.
+The status card reads TechHub's database and does not contact the printer.
+PythonAnywhere may forward a public HTTPS request to Flask over HTTP. The API
+checks the exact dev hostname and deployment directory independently of this
+internal scheme. Generating a code and disconnecting a PC require the browser's
+HTTPS dev origin. The agent always contacts the HTTPS dev endpoint.
 
 ## Failure and recovery behavior
 
