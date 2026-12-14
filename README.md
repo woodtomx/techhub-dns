@@ -194,9 +194,9 @@ Windows agent on dev. Sandbox labels do not change real carrier-handoff records.
 Admins can [fill missing shipping weights from a product CSV](docs/fedex-shipping.md#import-missing-product-weights)
 in **Shipping → Product shipping weights**. After migration `0028_active_shipping_catalog`,
 click **Refresh inFlow catalog** once and repeat whenever the catalog changes.
-The list includes active physical products outside the inFlow **Internal** category.
-Refresh once after deploying the Internal filter to hide staff inventory and
-preserve its saved weights. Other products without SKUs remain available for
+The list excludes inFlow **Internal** and **Testing** inventory. Refresh once
+after deploying the filter to hide existing entries and keep their saved
+weights. Other active physical products without SKUs remain available for
 manual entry. Historical orders and BigCommerce exports cannot add products.
 A full CSV can fill missing weights for unique eligible SKUs. Repeat uploads
 preserve saved weights, including manual corrections.

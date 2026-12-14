@@ -1,0 +1,10 @@
+Exclude inFlow Testing inventory from shipping weights and CSV matching
+
+Share the existing Testing category ID with Product Checker. Exclude both
+Testing and Internal during the shipping catalog refresh. Use exact category
+names when IDs are missing. Preserve saved weights and keep eligible products
+visible even when they lack a SKU.
+
+Update the README and shipping guide with the required catalog refresh.
+Cover previously imported test printers, category names and IDs, shared
+SKUs, and CSV records that match only Testing inventory.

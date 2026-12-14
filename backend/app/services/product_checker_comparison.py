@@ -4,13 +4,13 @@ import re
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
-from app.services.inflow_categories import INTERNAL_CATEGORY_ID
+from app.services.inflow_categories import INTERNAL_CATEGORY_ID, TESTING_CATEGORY_ID
 
 PRICING_SCHEME_ID = "45712549-61e6-47e1-84de-56baa8f52b9c"
 EXCLUDED_CATEGORIES = {
     INTERNAL_CATEGORY_ID,
     "b0c33215-0c8b-4dd9-bf3b-e20184450a89",  # Category Needed
-    "6b6f97f8-4053-4ee3-93c7-65705632b0f2",  # Testing
+    TESTING_CATEGORY_ID,
 }
 DESKTOP_CATEGORIES = {
     "e9efa219-a9b7-49b2-a61a-1820760f9dea",

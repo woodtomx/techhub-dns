@@ -14,7 +14,7 @@ from app.database import Base
 from app.models.order import Order
 from app.models.shipment import ShippingProduct
 from app.schemas.shipment import ProductWeightUpdate
-from app.services.inflow_categories import INTERNAL_CATEGORY_ID, is_internal_product
+from app.services.inflow_categories import INTERNAL_CATEGORY_ID, TESTING_CATEGORY_ID, excluded_from_shipping_catalog
 from app.services.shipment_service import ShipmentService, shipping_items
 from app.services.shipping_product_identity import product_identity
 from app.services.shipping_weights import weight_import
@@ -197,20 +197,34 @@ def test_refresh_replaces_membership_only_after_last_page_and_keeps_weights(db, 
     ({"categoryId": "other", "categoryName": "Internal"}, False),
     ({"categoryName": "Internal Storage"}, False),
     ({"name": "Internal drive", "sku": ""}, False),
+    ({"categoryId": TESTING_CATEGORY_ID.upper()}, True),
+    ({"category": {"id": TESTING_CATEGORY_ID}}, True),
+    ({"categoryName": " Testing "}, True),
+    ({"category": {"name": "TESTING"}}, True),
+    ({"categoryId": "other", "categoryName": "Testing"}, False),
+    ({"categoryName": "Testing Equipment"}, False),
+    ({"name": "Testing cable", "sku": ""}, False),
 ])
-def test_internal_inventory_uses_category_only(record, expected):
-    assert is_internal_product(record) is expected
+def test_shipping_exclusions_use_category_only(record, expected):
+    assert excluded_from_shipping_catalog(record) is expected
 
 
-def test_refresh_hides_existing_internal_inventory_and_excludes_it_from_weight_matches(db, monkeypatch):
+def test_refresh_hides_internal_and_testing_inventory_and_excludes_it_from_weight_matches(db, monkeypatch):
     from app.config import settings
     monkeypatch.setattr(settings, "inflow_api_key", "test-only")
     db.add(ShippingProduct(product_id="staff", name="Staff laptop", sku="A", weight_lb=5, inflow_active=True))
+    db.add(ShippingProduct(product_id="printer1", name="Brother Printer MFC-L2820DW",
+                           weight_lb=12, inflow_active=True))
+    db.add(ShippingProduct(product_id="printer2", name="Brother Printer MFC-L3780CDW", inflow_active=True))
     db.commit()
     records = [
         {"productId": "staff", "name": "Staff laptop", "sku": "A", "categoryId": INTERNAL_CATEGORY_ID},
         {"productId": "staff-dock", "name": "Dock", "categoryId": INTERNAL_CATEGORY_ID},
         {"productId": "staff-only", "name": "Cable", "sku": "B", "categoryId": INTERNAL_CATEGORY_ID},
+        {"productId": "printer1", "name": "Brother Printer MFC-L2820DW", "categoryId": TESTING_CATEGORY_ID},
+        {"productId": "printer2", "name": "Brother Printer MFC-L3780CDW", "category": {"name": "Testing"}},
+        {"productId": "test-only", "name": "Lab printer", "sku": "C", "categoryId": TESTING_CATEGORY_ID},
+        {"productId": "test-duplicate", "name": "Lab laptop", "sku": "A", "categoryId": TESTING_CATEGORY_ID},
         {"productId": "stock", "name": "Orderable laptop", "sku": "A", "categoryId": "computers"},
         {"productId": "no-sku", "name": "Orderable dock", "categoryId": "accessories"},
     ]
@@ -227,10 +241,12 @@ def test_refresh_hides_existing_internal_inventory_and_excludes_it_from_weight_m
     assert db.get(ShippingProduct, "staff-dock") is None
     with pytest.raises(ConflictError):
         svc.save_weight("staff", ProductWeightUpdate(name="Staff laptop", weight_lb=10), "admin")
-    content = b"SKU,Weight\nA,3\nB,2\n"
+    content = b"SKU,Weight\nA,3\nB,2\nC,9\n"
     report = weight_import(db, content, "admin")
-    assert report["ignored"] == 1
+    assert report["ignored"] == 2
     assert [(r["inflow_name"], r["status"]) for r in report["rows"]] == [("Orderable laptop", "ready")]
     weight_import(db, content, "admin", preview_id=report["preview_id"], selected=[2])
     assert db.get(ShippingProduct, "stock").weight_lb == 3
     assert db.get(ShippingProduct, "staff").weight_lb == 5
+    assert db.get(ShippingProduct, "printer1").weight_lb == 12
+    assert not db.get(ShippingProduct, "printer2").inflow_active

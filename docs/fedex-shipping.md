@@ -8,7 +8,7 @@ Sandbox tracking numbers and labels must not be used for real deliveries.
 
 1. An admin opens **Shipping → Product shipping weights** and clicks **Refresh
    inFlow catalog** on first use and after catalog changes. This loads active
-   physical products outside **Internal** and preserves saved weights. Unknown
+   physical products outside **Internal** and **Testing** and preserves saved weights. Unknown
    weights stay blank.
 2. Save each product's weight **per unit in pounds**, including manufacturer
    packaging that remains on the item. The catalog is keyed by Inflow product ID,
@@ -91,13 +91,13 @@ names and SKUs on the weight page. The dev deployment script runs migration
 they can include old orders. After deployment an admin must refresh once, even
 if the catalog was imported earlier. A failed download keeps the previous list.
 
-Refresh once after deploying the Internal inventory filter. Each successful
-refresh hides retired products and staff inventory in the inFlow **Internal**
-category, including items with SKUs. Shipping uses the Internal category ID
-shared with Product Checker. When the ID is absent, the exact category name
-also works, ignoring letter case and surrounding spaces. A blank SKU alone
-does not identify staff inventory. Internal items are excluded from the weights
-list and CSV matches. Refresh again after recategorizing products in inFlow.
+Click **Refresh inFlow catalog** once after deploying the category filter.
+Each successful refresh hides retired products and items in **Internal** or
+**Testing** from the weights list and CSV matches, even when they have SKUs.
+Shipping uses the category IDs shared with Product Checker. If an ID is missing,
+the exact category name also works, ignoring case and surrounding spaces.
+Products in other categories can still appear with blank SKUs. Refresh again
+after recategorizing products in inFlow. Existing weights are preserved.
 
 Each refresh keeps saved weights by inFlow product ID.
 If the same ID returns, its weight is available again. A new ID reusing an old
