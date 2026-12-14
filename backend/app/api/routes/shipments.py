@@ -1,5 +1,6 @@
 """Authenticated packing, product weights, and FedEx sandbox shipping."""
 
+import json
 from io import BytesIO
 
 from flask import Blueprint, g, jsonify, request, send_file
@@ -10,6 +11,7 @@ from app.database import get_db
 from app.schemas.shipment import PackingDraft, PackingRelease, ProductWeightUpdate, ShipmentCreate, ShipmentCreationRequest
 from app.services.shipment_service import ShipmentService
 from app.services.shipping_contacts import MAX_CSV_BYTES, import_fedex_contacts, saved_fedex_contacts
+from app.services.shipping_weights import MAX_WEIGHT_BYTES, weight_import
 from app.utils.exceptions import ValidationError
 
 bp = Blueprint("shipments", __name__, url_prefix="/api/shipping")
@@ -49,6 +51,25 @@ def save_product(product_id):
 def import_products():
     with get_db() as db:
         return jsonify({"imported": ShipmentService(db).import_catalog(actor())})
+
+
+@bp.post("/products/weights/preview")
+@bp.post("/products/weights/apply", defaults={"apply": True})
+@require_admin
+def import_weights(apply=False):
+    uploaded = request.files.get("file")
+    if not uploaded:
+        raise ValidationError("Choose a product weights CSV.")
+    preview_id, selected = None, None
+    if apply:
+        preview_id = request.form.get("preview_id", "")
+        try:
+            selected = json.loads(request.form.get("rows", ""))
+        except ValueError as exc:
+            raise ValidationError("Select products from the preview.") from exc
+    with get_db() as db:
+        return jsonify(weight_import(db, uploaded.stream.read(MAX_WEIGHT_BYTES + 1), actor(),
+                                     preview_id=preview_id, selected=selected))
 
 
 @bp.get("/orders/<order_id>")

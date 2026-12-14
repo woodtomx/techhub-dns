@@ -127,6 +127,23 @@ export interface ShippingWorkspace {
     config: { configured: boolean; environment: string; missing: string[] };
 }
 
+export interface WeightPreview {
+    preview_id: string;
+    images: number;
+    rows: Array<{
+        row: number;
+        sku: string;
+        name: string;
+        inflow_name: string | null;
+        weight_lb: number | null;
+        saved_lb: number | null;
+        status: "ready" | "kept" | "review";
+        reason: string;
+    }>;
+}
+
+const weightUpload = { headers: { "Content-Type": "multipart/form-data" }, timeout: 120000 };
+
 export const shippingApi = {
     addressBook: async (search = ""): Promise<ShippingContact[]> => (await apiClient.get<{ contacts: ShippingContact[] }>("/shipping/contacts", { params: { search } })).data.contacts,
     products: async (): Promise<ShippingProduct[]> => (await apiClient.get<{ products: ShippingProduct[] }>("/shipping/products")).data.products,
@@ -134,6 +151,18 @@ export const shippingApi = {
         name: product.name, sku: product.sku || "", weight_lb: product.weight_lb,
     }),
     importProducts: async (): Promise<{ imported: number }> => (await apiClient.post("/shipping/products/import", {}, { timeout: 180000 })).data,
+    previewWeights: async (file: File): Promise<WeightPreview> => {
+        const body = new FormData();
+        body.append("file", file);
+        return (await apiClient.post("/shipping/products/weights/preview", body, weightUpload)).data;
+    },
+    applyWeights: async (file: File, previewId: string, rows: number[]): Promise<{ imported: number }> => {
+        const body = new FormData();
+        body.append("file", file);
+        body.append("preview_id", previewId);
+        body.append("rows", JSON.stringify(rows));
+        return (await apiClient.post("/shipping/products/weights/apply", body, weightUpload)).data;
+    },
     history: async (page = 1, search = ""): Promise<ShipmentHistory> =>
         (await apiClient.get("/shipping/history", { params: { page, search } })).data,
     releasePacking: async (orderId: string, shipmentId: string, revision: number): Promise<{ order_ids: string[] }> =>

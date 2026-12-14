@@ -96,6 +96,38 @@ uses **Import full Inflow catalog** to refresh product names. Importing preserve
 saved unit weights. The app does not extract or guess shipping weights from a
 specification's advertised product weight.
 
+### Import missing product weights
+
+1. As an admin, open **Shipping → Product shipping weights**. If products have
+   been added to inFlow, click **Import full Inflow catalog** and let it finish.
+   Products from synced orders are already included.
+2. Choose **Import weights CSV** and select the original BigCommerce product export.
+   Use the full file each time. Verify that its **Weight** field is pounds per
+   unit. The importer performs no unit conversion. A smaller UTF-8 CSV with
+   `SKU,Name,Weight (lb)` also works. Keep SKUs as text to preserve leading zeros.
+3. Check **Missing weights** against the inFlow names. Only unique matches with
+   blank TechHub weights appear here. All start checked. Uncheck any uncertain
+   rows, then choose **Save … missing weights**. Closing the preview saves nothing.
+4. **Already saved** includes manual entries and previous imports. Even if this
+   export differs, the saved weight wins. Use the individual **Save weight**
+   button for an intentional correction. **Needs review** explains skipped rows.
+   Correct missing or ambiguous SKUs in the source, refresh the catalog if needed,
+   then preview again. Use **Missing weights only** to find products still blank,
+   including those absent from the file.
+
+Matching ignores surrounding whitespace and letter case. It preserves punctuation
+and leading zeros. Storefront IDs and product names never determine the match.
+Images are ignored. Variants need their own SKU and weight. Nonphysical products,
+test or template names, duplicate or unmatched SKUs, and invalid weights are
+excluded. Use positive weights up to 150 lb. Values round up to 0.001 lb.
+Upload limits are 8 MiB, 50,000 records and 5,000 product or variant rows.
+
+The admin API previews and rechecks the CSV against the local shipping catalog
+on save. If a matching product or weight changed, preview again. One transaction
+writes the selected weights and audit entries to TechHub. The source CSV is
+discarded. This leaves inFlow and BigCommerce unchanged. No new database
+migration, configuration variable, dependency, or printer update is required.
+
 Previously stored HTML names are resolved safely on read without deleting products
 or weights. No data migration is required for this naming correction. Names are
 shown as ordinary React text; the app does not render description HTML.

@@ -9,6 +9,7 @@ import { Button } from "../components/ui/button";
 import { Input } from "../components/ui/input";
 import { useAuth } from "../contexts/AuthContext";
 import { extractApiErrorMessage } from "../utils/apiErrors";
+import WeightImport from "./WeightImport";
 
 function WeightRow({ product, canEdit, saved }: { product: ShippingProduct; canEdit: boolean; saved: () => void }) {
     const [weight, setWeight] = useState(product.weight_lb?.toString() ?? "");
@@ -43,12 +44,12 @@ export default function ShippingProducts() {
         <Link to="/shipping" className="text-sm underline">← Shipping queue</Link>
         <div><h1 className="text-2xl font-semibold">Product shipping weights</h1>
             <p className="mt-2 text-sm text-muted-foreground">Save the weight of one product unit in pounds, including manufacturer packaging that stays on it. Shipment weights use only these saved product weights.</p></div>
+        {isAdmin && <WeightImport onSaved={refresh} refreshing={importing.isPending} onRefresh={() => importing.mutate()} />}
         <div className="flex flex-wrap items-center gap-4">
             <Input aria-label="Search shipping products" placeholder="Search products or SKU…" value={search} onChange={e => setSearch(e.target.value)} className="max-w-sm" />
             <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={missingOnly} onChange={e => setMissingOnly(e.target.checked)} />Missing weights only</label>
-            {isAdmin && <Button variant="outline" disabled={importing.isPending} onClick={() => importing.mutate()}>{importing.isPending ? "Importing…" : "Import full Inflow catalog"}</Button>}
         </div>
-        <p className="text-xs text-muted-foreground">Products from synced orders appear automatically. Import fills in Inflow product names and SKUs while keeping saved weights. A product shown by SKU is waiting for its name; weights are never guessed. {isAdmin ? "" : "Ask an admin to maintain weights."}</p>
+        {!isAdmin && <p className="text-xs text-muted-foreground">Ask an admin to maintain weights.</p>}
         {query.isPending ? <p>Loading products…</p> : query.isError ? <p role="alert">Could not load products. <Button onClick={() => void query.refetch()}>Retry</Button></p> :
             <div className="overflow-x-auto rounded-xl border border-border"><table className="w-full text-left text-sm">
                 <thead className="bg-muted/40"><tr><th className="p-3">Product</th><th className="p-3">Unit weight (lb)</th><th className="p-3">Saved weight</th><th className="p-3">Action</th></tr></thead>
