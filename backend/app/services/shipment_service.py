@@ -20,6 +20,7 @@ from app.models.shipping_contact import ShippingContact
 from app.schemas.shipment import PackingDraft, ProductWeightUpdate, ShipmentRecipient
 from app.services.audit_service import AuditService
 from app.services.fedex_service import FedExRejected, FedExService, shipping_date
+from app.services.inflow_categories import is_internal_product
 from app.services.inflow_service import InflowService
 from app.services.shipping_destinations import order_city
 from app.services.shipping_product_identity import plain_label, product_identity
@@ -301,7 +302,8 @@ class ShipmentService:
                     for record in batch:
                         if not isinstance(record, dict):
                             raise ValueError("Invalid inFlow product")
-                        if record.get("isActive", True) is not True or InflowService._is_service_line(record):
+                        if (record.get("isActive", True) is not True or is_internal_product(record)
+                                or InflowService._is_service_line(record)):
                             continue
                         product_id = str(record.get("productId") or "").strip()
                         if not product_id or len(product_id) > 255 or product_id in active:

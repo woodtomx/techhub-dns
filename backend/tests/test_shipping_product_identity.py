@@ -14,8 +14,10 @@ from app.database import Base
 from app.models.order import Order
 from app.models.shipment import ShippingProduct
 from app.schemas.shipment import ProductWeightUpdate
+from app.services.inflow_categories import INTERNAL_CATEGORY_ID, is_internal_product
 from app.services.shipment_service import ShipmentService, shipping_items
 from app.services.shipping_product_identity import product_identity
+from app.services.shipping_weights import weight_import
 from app.utils.exceptions import ConflictError, ExternalServiceError
 
 SPEC = '<p><strong>Ports:</strong>2x HDMI<br>Weight: 35.93 lbs</p>'
@@ -184,3 +186,51 @@ def test_refresh_replaces_membership_only_after_last_page_and_keeps_weights(db, 
         records[:] = [{"productId": "retired", "name": "Back", "sku": "NEW-SKU"}]
         assert svc.import_catalog("admin") == 1
         assert [(p["sku"], p["weight_lb"]) for p in svc.catalog()] == [("NEW-SKU", 12)]
+
+
+@pytest.mark.parametrize("record, expected", [
+    ({"categoryId": INTERNAL_CATEGORY_ID.upper()}, True),
+    ({"category": {"categoryId": INTERNAL_CATEGORY_ID}}, True),
+    ({"categoryName": " internal "}, True),
+    ({"category": {"name": "Internal"}}, True),
+    ({"category": "Internal"}, True),
+    ({"categoryId": "other", "categoryName": "Internal"}, False),
+    ({"categoryName": "Internal Storage"}, False),
+    ({"name": "Internal drive", "sku": ""}, False),
+])
+def test_internal_inventory_uses_category_only(record, expected):
+    assert is_internal_product(record) is expected
+
+
+def test_refresh_hides_existing_internal_inventory_and_excludes_it_from_weight_matches(db, monkeypatch):
+    from app.config import settings
+    monkeypatch.setattr(settings, "inflow_api_key", "test-only")
+    db.add(ShippingProduct(product_id="staff", name="Staff laptop", sku="A", weight_lb=5, inflow_active=True))
+    db.commit()
+    records = [
+        {"productId": "staff", "name": "Staff laptop", "sku": "A", "categoryId": INTERNAL_CATEGORY_ID},
+        {"productId": "staff-dock", "name": "Dock", "categoryId": INTERNAL_CATEGORY_ID},
+        {"productId": "staff-only", "name": "Cable", "sku": "B", "categoryId": INTERNAL_CATEGORY_ID},
+        {"productId": "stock", "name": "Orderable laptop", "sku": "A", "categoryId": "computers"},
+        {"productId": "no-sku", "name": "Orderable dock", "categoryId": "accessories"},
+    ]
+    client = httpx.Client
+
+    def handler(request):
+        return httpx.Response(200, json=records if request.url.params["skip"] == "0" else [])
+
+    svc = ShipmentService(db)
+    with patch("app.services.shipment_service.httpx.Client",
+               side_effect=lambda **kw: client(transport=httpx.MockTransport(handler), **kw)):
+        assert svc.import_catalog("admin") == 2
+    assert {p["product_id"] for p in svc.catalog()} == {"stock", "no-sku"}
+    assert db.get(ShippingProduct, "staff-dock") is None
+    with pytest.raises(ConflictError):
+        svc.save_weight("staff", ProductWeightUpdate(name="Staff laptop", weight_lb=10), "admin")
+    content = b"SKU,Weight\nA,3\nB,2\n"
+    report = weight_import(db, content, "admin")
+    assert report["ignored"] == 1
+    assert [(r["inflow_name"], r["status"]) for r in report["rows"]] == [("Orderable laptop", "ready")]
+    weight_import(db, content, "admin", preview_id=report["preview_id"], selected=[2])
+    assert db.get(ShippingProduct, "stock").weight_lb == 3
+    assert db.get(ShippingProduct, "staff").weight_lb == 5

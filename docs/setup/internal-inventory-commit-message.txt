@@ -1,0 +1,13 @@
+Exclude inFlow Internal staff inventory from shipping weights and CSV matches
+
+Use the Internal category ID already known to Product Checker during the
+active shipping catalog refresh. Fall back to an exact category name when
+the ID is missing. Keep orderable products without SKUs available for manual
+weight entry and keep other Product Checker exclusions separate.
+
+Hide previously imported staff inventory on the next complete refresh.
+Preserve saved weights by product ID and exclude Internal SKUs from bulk
+imports even if they overlap with orderable products.
+
+Document the one-time catalog refresh and cover category matching, existing
+weights, manual saves, missing SKUs and overlapping CSV matches in tests.

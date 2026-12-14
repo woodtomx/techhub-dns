@@ -8,7 +8,8 @@ Sandbox tracking numbers and labels must not be used for real deliveries.
 
 1. An admin opens **Shipping → Product shipping weights** and clicks **Refresh
    inFlow catalog** on first use and after catalog changes. This loads active
-   physical products and preserves saved weights. Unknown weights stay blank.
+   physical products outside **Internal** and preserves saved weights. Unknown
+   weights stay blank.
 2. Save each product's weight **per unit in pounds**, including manufacturer
    packaging that remains on the item. The catalog is keyed by Inflow product ID,
    so different products with the same name are independent.
@@ -90,7 +91,15 @@ names and SKUs on the weight page. The dev deployment script runs migration
 they can include old orders. After deployment an admin must refresh once, even
 if the catalog was imported earlier. A failed download keeps the previous list.
 
-Each refresh hides retired products and keeps saved weights by inFlow product ID.
+Refresh once after deploying the Internal inventory filter. Each successful
+refresh hides retired products and staff inventory in the inFlow **Internal**
+category, including items with SKUs. Shipping uses the Internal category ID
+shared with Product Checker. When the ID is absent, the exact category name
+also works, ignoring letter case and surrounding spaces. A blank SKU alone
+does not identify staff inventory. Internal items are excluded from the weights
+list and CSV matches. Refresh again after recategorizing products in inFlow.
+
+Each refresh keeps saved weights by inFlow product ID.
 If the same ID returns, its weight is available again. A new ID reusing an old
 SKU starts with a blank weight. Order lines remain available for packing and
 cannot add products to the list. A current product without a SKU shows **No SKU
