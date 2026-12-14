@@ -130,6 +130,7 @@ export interface ShippingWorkspace {
 export interface WeightPreview {
     preview_id: string;
     images: number;
+    ignored: number;
     rows: Array<{
         row: number;
         sku: string;

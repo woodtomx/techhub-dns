@@ -6,9 +6,9 @@ Sandbox tracking numbers and labels must not be used for real deliveries.
 
 ## Staff workflow
 
-1. An admin opens **Shipping → Product shipping weights**. Products from locally
-   synced orders appear automatically; **Import full Inflow catalog** adds active
-   catalog entries. Importing preserves saved weights. Unknown weights stay blank.
+1. An admin opens **Shipping → Product shipping weights** and clicks **Refresh
+   inFlow catalog** on first use and after catalog changes. This loads active
+   physical products and preserves saved weights. Unknown weights stay blank.
 2. Save each product's weight **per unit in pounds**, including manufacturer
    packaging that remains on the item. The catalog is keyed by Inflow product ID,
    so different products with the same name are independent.
@@ -84,23 +84,23 @@ The sandbox request specifies an existing scheduled pickup; it does not create o
 
 ## Product names, SKUs, and saved weights
 
-The product list combines identities from locally synced order lines with any
-products imported from the active Inflow catalog. Products and unit weights are
-keyed by the Inflow product ID: the same product shares one weight across orders,
-while two different product IDs stay separate even if they have the same SKU.
+Only the most recent complete inFlow catalog refresh determines the products,
+names and SKUs on the weight page. The dev deployment script runs migration
+`0028_active_shipping_catalog`. Existing rows initially remain hidden because
+they can include old orders. After deployment an admin must refresh once, even
+if the catalog was imported earlier. A failed download keeps the previous list.
 
-Product names use catalog/embedded product identity before short plain-text order
-labels. HTML specifications and long description bodies are never used as titles.
-When no usable name is available, the SKU (or product ID) appears until an admin
-uses **Import full Inflow catalog** to refresh product names. Importing preserves
-saved unit weights. The app does not extract or guess shipping weights from a
-specification's advertised product weight.
+Each refresh hides retired products and keeps saved weights by inFlow product ID.
+If the same ID returns, its weight is available again. A new ID reusing an old
+SKU starts with a blank weight. Order lines remain available for packing and
+cannot add products to the list. A current product without a SKU shows **No SKU
+in inFlow**. An admin can enter its weight manually or add the SKU in inFlow
+and refresh. Internal product IDs never serve as substitute SKUs.
 
 ### Import missing product weights
 
-1. As an admin, open **Shipping → Product shipping weights**. If products have
-   been added to inFlow, click **Import full Inflow catalog** and let it finish.
-   Products from synced orders are already included.
+1. Open **Shipping → Product shipping weights** as an admin. Click **Refresh
+   inFlow catalog** and wait for it to finish before using a new export.
 2. Choose **Import weights CSV** and select the original BigCommerce product export.
    Use the full file each time. Verify that its **Weight** field is pounds per
    unit. The importer performs no unit conversion. A smaller UTF-8 CSV with
@@ -110,10 +110,11 @@ specification's advertised product weight.
    rows, then choose **Save … missing weights**. Closing the preview saves nothing.
 4. **Already saved** includes manual entries and previous imports. Even if this
    export differs, the saved weight wins. Use the individual **Save weight**
-   button for an intentional correction. **Needs review** explains skipped rows.
-   Correct missing or ambiguous SKUs in the source, refresh the catalog if needed,
-   then preview again. Use **Missing weights only** to find products still blank,
-   including those absent from the file.
+   button for an intentional correction. CSV rows without an active inFlow SKU
+   match appear only in the skipped count. **Needs review** shows problems with
+   matched SKUs, such as duplicate entries or unusable weights. Use **Missing
+   weights only** to find active products still blank, including those absent
+   from the file. Verify the two names before saving if a SKU has been reused.
 
 Matching ignores surrounding whitespace and letter case. It preserves punctuation
 and leading zeros. Storefront IDs and product names never determine the match.
@@ -125,8 +126,8 @@ Upload limits are 8 MiB, 50,000 records and 5,000 product or variant rows.
 The admin API previews and rechecks the CSV against the local shipping catalog
 on save. If a matching product or weight changed, preview again. One transaction
 writes the selected weights and audit entries to TechHub. The source CSV is
-discarded. This leaves inFlow and BigCommerce unchanged. No new database
-migration, configuration variable, dependency, or printer update is required.
+discarded. This leaves inFlow and BigCommerce unchanged. The catalog update
+requires no new configuration variable, dependency or printer update.
 
 Previously stored HTML names are resolved safely on read without deleting products
 or weights. No data migration is required for this naming correction. Names are

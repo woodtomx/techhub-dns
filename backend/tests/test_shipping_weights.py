@@ -42,8 +42,9 @@ def server(tmp_path, monkeypatch):
         g.user_id = request.headers.get("Test-Role", "admin")
 
     with factory() as db:
-        db.add_all([ShippingProduct(product_id="one", sku="001-A", name="inFlow cable"),
-                    ShippingProduct(product_id="other", sku="B", name="Mouse", weight_lb=9, updated_by="staff")])
+        db.add_all([ShippingProduct(product_id="one", sku="001-A", name="inFlow cable", inflow_active=True),
+                    ShippingProduct(product_id="other", sku="B", name="Mouse", weight_lb=9,
+                                    updated_by="staff", inflow_active=True)])
         db.commit()
     with app.test_client() as client:
         yield client, factory
@@ -65,10 +66,10 @@ def test_repeat_full_export_then_add_new_inflow_product(server):
     client, factory = server
     report = preview(client)
     assert report["images"] == 1
-    assert [r["status"] for r in report["rows"]] == ["ready", "kept", "review"]
+    assert [r["status"] for r in report["rows"]] == ["ready", "kept"]
     assert report["rows"][0]["inflow_name"] == "inFlow cable"
     assert report["rows"][1]["saved_lb"] == 9
-    assert report["rows"][2]["reason"] == "No inFlow SKU match"
+    assert report["ignored"] == 1
     with factory() as db:
         assert db.get(ShippingProduct, "one").weight_lb is None
     assert apply(client, report, [2]).json == {"imported": 1}
@@ -76,10 +77,10 @@ def test_repeat_full_export_then_add_new_inflow_product(server):
     changed = CSV.replace(b"1.25", b"8")
     for content in (CSV, changed):
         second = preview(client, content)
-        assert [r["status"] for r in second["rows"]] == ["kept", "kept", "review"]
+        assert [r["status"] for r in second["rows"]] == ["kept", "kept"]
         assert apply(client, second, [2], content).status_code == 400
     with factory() as db:
-        db.add(ShippingProduct(product_id="new", sku="C", name="New product"))
+        db.add(ShippingProduct(product_id="new", sku="C", name="New product", inflow_active=True))
         db.commit()
     latest = preview(client, changed)
     assert [r["row"] for r in latest["rows"] if r["status"] == "ready"] == [5]
@@ -93,11 +94,18 @@ def test_repeat_full_export_then_add_new_inflow_product(server):
         assert db.query(SystemAuditLog).filter_by(action="weight_updated", user_id="admin").count() == 2
 
 
-def test_order_only_sku_partial_selection_and_stale_preview(server):
+def test_ignore_orders_and_retired_products_and_preserve_partial_selection(server):
     client, factory = server
     with factory() as db:
         db.add(Order(inflow_order_id="order", status="shipping", inflow_data={"lines": [
             {"productId": "order-only", "product": {"sku": "C", "name": "Cable"}}]}))
+        db.add(ShippingProduct(product_id="retired", sku="001-A", name="Retired", weight_lb=12))
+        db.commit()
+    before = preview(client)
+    assert [r["row"] for r in before["rows"]] == [2, 4]
+    assert apply(client, before, [5]).status_code == 400
+    with factory() as db:
+        db.add(ShippingProduct(product_id="active", sku="C", name="New cable", inflow_active=True))
         db.commit()
     report = preview(client)
     for selection in ([2, 4], [2, 2], [True], [], ["2"], [99], [2, 3]):
@@ -106,7 +114,9 @@ def test_order_only_sku_partial_selection_and_stale_preview(server):
     assert apply(client, report, [5]).json == {"imported": 1}
     fresh = preview(client)
     with factory() as db:
-        assert db.get(ShippingProduct, "order-only").weight_lb == 3
+        assert db.get(ShippingProduct, "active").weight_lb == 3
+        assert db.get(ShippingProduct, "order-only") is None
+        assert db.get(ShippingProduct, "retired").weight_lb == 12
         first = db.get(ShippingProduct, "one")
         assert first.weight_lb is None
         first.weight_lb = 15
@@ -119,14 +129,26 @@ def test_order_only_sku_partial_selection_and_stale_preview(server):
 def test_duplicate_skus_and_id_or_name_only_never_match(server):
     client, factory = server
     with factory() as db:
-        db.add(ShippingProduct(product_id="duplicate", sku="001-a", name="Duplicate"))
+        db.add(ShippingProduct(product_id="duplicate", sku="001-a", name="Duplicate", inflow_active=True))
+        db.add(ShippingProduct(product_id="new", sku="C", name="New cable", inflow_active=True))
         db.commit()
     data = b"SKU,Weight (lb),Name\n001-A,1,X\nC,2,Y\nc,3,Y\n1-A,4,inFlow cable\none,1,X\n"
     report = preview(client, data)
     assert [r["reason"] for r in report["rows"]] == [
-        "Multiple inFlow products", "Duplicate SKU in CSV", "Duplicate SKU in CSV",
-        "No inFlow SKU match", "No inFlow SKU match",
+        "Multiple active inFlow products", "Duplicate SKU in CSV", "Duplicate SKU in CSV",
     ]
+    assert report["ignored"] == 2
+
+
+def test_retired_after_preview_cannot_be_written_or_recreated(server):
+    client, factory = server
+    report = preview(client)
+    with factory() as db:
+        db.get(ShippingProduct, "one").inflow_active = False
+        db.commit()
+    assert apply(client, report, [2]).status_code == 409
+    with factory() as db:
+        assert db.get(ShippingProduct, "one").weight_lb is None
 
 
 def test_variant_has_to_supply_its_own_unit_weight_and_sku():

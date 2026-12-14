@@ -11,9 +11,10 @@ interface Props {
     onSaved: () => void;
     onRefresh: () => void;
     refreshing: boolean;
+    hasCatalog: boolean;
 }
 
-export default function WeightImport({ onSaved, onRefresh, refreshing }: Props) {
+export default function WeightImport({ onSaved, onRefresh, refreshing, hasCatalog }: Props) {
     const input = useRef<HTMLInputElement>(null);
     const [preview, setPreview] = useState<{ file: File; data: WeightPreview } | null>(null);
     const [selected, setSelected] = useState(new Set<number>());
@@ -62,7 +63,7 @@ export default function WeightImport({ onSaved, onRefresh, refreshing }: Props) 
     return <section aria-label="Import product weights" className="space-y-3 rounded-xl border border-border p-4 text-sm">
         <div className="flex flex-wrap items-center gap-3">
             <Button variant="outline" disabled={busy || refreshing} onClick={() => { setPreview(null); setError(""); onRefresh(); }}>
-                {refreshing ? "Importing…" : "Import full Inflow catalog"}
+                {refreshing ? "Refreshing…" : "Refresh inFlow catalog"}
             </Button>
             <input hidden type="file" accept=".csv,text/csv" aria-label="Product weights CSV" ref={input}
                 onChange={event => {
@@ -70,14 +71,14 @@ export default function WeightImport({ onSaved, onRefresh, refreshing }: Props) 
                     event.target.value = "";
                     if (file) void check(file);
                 }} />
-            <Button disabled={busy || refreshing} onClick={() => input.current?.click()}>
+            <Button disabled={busy || refreshing || !hasCatalog} onClick={() => input.current?.click()}>
                 {busy && !preview ? "Checking…" : "Import weights CSV"}
             </Button>
         </div>
-        <p className="text-muted-foreground">For new products, refresh the inFlow catalog first. You can reuse a full CSV anytime. Only missing weights with a unique SKU match can be saved.</p>
+        <p className="text-muted-foreground">Refresh after catalog changes. A full BigCommerce CSV can fill missing weights for unique active SKUs. Saved weights stay unchanged.</p>
         {error && <p role="alert" className="text-destructive">{error}</p>}
         {preview && <div className="space-y-3 border-t border-border pt-3">
-            <p className="break-words"><strong>{preview.file.name}</strong> · {preview.data.images} image rows skipped</p>
+            <p className="break-words"><strong>{preview.file.name}</strong> · {preview.data.ignored} rows skipped without an active inFlow SKU match · {preview.data.images} images skipped</p>
             <div className="flex flex-wrap gap-2">
                 {(Object.keys(filters) as Status[]).map(key =>
                     <Button key={key} size="sm" variant={filter === key ? "secondary" : "outline"}
@@ -93,7 +94,7 @@ export default function WeightImport({ onSaved, onRefresh, refreshing }: Props) 
                             {filter === "ready" && <th className="p-3"><input type="checkbox" aria-label="Select all missing weights"
                                 checked={selected.size === groups.ready.length} disabled={busy}
                                 onChange={e => setSelected(new Set(e.target.checked ? groups.ready.map(r => r.row) : []))} /></th>}
-                            <th className="p-3">SKU</th><th className="p-3">CSV product</th><th className="p-3">inFlow product</th>
+                            <th className="p-3">SKU</th><th className="p-3">inFlow product</th><th className="p-3">CSV product</th>
                             <th className="p-3">CSV lb</th>
                             {filter === "kept" && <th className="p-3">Saved lb</th>}
                             {filter !== "ready" && <th className="p-3">Reason</th>}
@@ -107,7 +108,7 @@ export default function WeightImport({ onSaved, onRefresh, refreshing }: Props) 
                                     setSelected(next);
                                 }} /></td>}
                             <td className="p-3 font-medium">{r.sku || "—"}<div className="text-xs text-muted-foreground">Row {r.row}</div></td>
-                            <td className="p-3">{r.name || "—"}</td><td className="p-3">{r.inflow_name || "—"}</td>
+                            <td className="p-3">{r.inflow_name || "—"}</td><td className="p-3">{r.name || "—"}</td>
                             <td className="p-3">{r.weight_lb ?? "—"}</td>
                             {filter === "kept" && <td className="p-3">{r.saved_lb}</td>}
                             {filter !== "ready" && <td className="p-3">{r.reason}</td>}

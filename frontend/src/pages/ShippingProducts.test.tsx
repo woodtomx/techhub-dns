@@ -15,16 +15,18 @@ vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 const file = new File(["SKU,Weight\nA,1"], "products.csv", { type: "text/csv" });
 const item = { row: 2, sku: "A", name: "Wire", inflow_name: "Cable", weight_lb: 1, saved_lb: null,
     reason: "Unique SKU match", status: "ready" } as const;
-const data: WeightPreview = { preview_id: "preview", images: 1, rows: [
+const data: WeightPreview = { preview_id: "preview", images: 1, ignored: 104, rows: [
     item, { ...item, row: 3, sku: "B" },
     { ...item, row: 4, sku: "C", status: "kept", saved_lb: 7, reason: "Different saved weight kept" },
-    { ...item, row: 5, sku: "D", status: "review", reason: "No inFlow SKU match" },
+    { ...item, row: 5, sku: "D", status: "review", reason: "Duplicate SKU in CSV" },
 ] };
 
 function openPage(admin = true) {
     auth.isAdmin = admin;
     const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
-    vi.mocked(shippingApi.products).mockResolvedValue([]);
+    vi.mocked(shippingApi.products).mockResolvedValue([{
+        product_id: "c8e916b0-61a3-419a-8a9f-554bd53f1285", name: "Dock", sku: "", weight_lb: null,
+    }]);
     render(<QueryClientProvider client={client}><MemoryRouter><ShippingProducts /></MemoryRouter></QueryClientProvider>);
 }
 
@@ -47,7 +49,8 @@ it("offers only missing weights and rechecks the same file after saving", async 
     expect(screen.getByText("Different saved weight kept")).toBeInTheDocument();
     expect(screen.queryByLabelText("Include C")).toBeNull();
     fireEvent.click(screen.getByText("Needs review (1)"));
-    expect(screen.getByText("No inFlow SKU match")).toBeInTheDocument();
+    expect(screen.getByText("Duplicate SKU in CSV")).toBeInTheDocument();
+    expect(screen.getByText(/104 rows skipped without an active inFlow SKU match/)).toBeInTheDocument();
     expect(shippingApi.applyWeights).not.toHaveBeenCalled();
     fireEvent.click(screen.getByText("Missing weights (2)"));
     fireEvent.click(screen.getByText("Save 1 missing weight"));
@@ -57,6 +60,22 @@ it("offers only missing weights and rechecks the same file after saving", async 
     expect(await screen.findByText("No missing weights to fill from this file.")).toBeInTheDocument();
     expect(shippingApi.previewWeights).toHaveBeenCalledTimes(2);
     expect(screen.queryByText(/Save .* missing/)).toBeNull();
+});
+
+it("never substitutes the internal product ID for a missing SKU", async () => {
+    openPage();
+    expect(await screen.findByText("No SKU in inFlow")).toBeInTheDocument();
+    expect(screen.queryByText(/c8e916b0/)).toBeNull();
+    fireEvent.change(screen.getByLabelText("Search shipping products"), { target: { value: "c8e916b0" } });
+    expect(screen.getByText("No matching products.")).toBeInTheDocument();
+});
+
+it("requires the first active catalog refresh before uploading a CSV", async () => {
+    vi.mocked(shippingApi.products).mockResolvedValueOnce([]);
+    openPage();
+    expect(await screen.findByText(/Refresh the inFlow catalog to load/)).toBeInTheDocument();
+    expect(screen.getByText("Import weights CSV")).toBeDisabled();
+    expect(screen.getByText("Refresh inFlow catalog")).toBeEnabled();
 });
 
 it("keeps imports admin only", () => {

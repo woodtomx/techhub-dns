@@ -3,7 +3,7 @@
 import uuid
 from datetime import datetime
 
-from sqlalchemy import Column, DateTime, ForeignKey, Integer, JSON, Numeric, String, Text
+from sqlalchemy import Boolean, Column, DateTime, ForeignKey, Integer, JSON, Numeric, String, Text, false
 
 from app.database import Base
 
@@ -14,6 +14,7 @@ class ShippingProduct(Base):
     product_id = Column(String(255), primary_key=True)
     name = Column(String(500), nullable=False)
     sku = Column(String(255), nullable=True)
+    inflow_active = Column(Boolean, nullable=False, server_default=false())
     weight_lb = Column(Numeric(10, 3), nullable=True)
     updated_by = Column(String(255), nullable=True)
     updated_at = Column(DateTime, nullable=False, default=datetime.utcnow, onupdate=datetime.utcnow)

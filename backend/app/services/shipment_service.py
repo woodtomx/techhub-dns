@@ -22,7 +22,7 @@ from app.services.audit_service import AuditService
 from app.services.fedex_service import FedExRejected, FedExService, shipping_date
 from app.services.inflow_service import InflowService
 from app.services.shipping_destinations import order_city
-from app.services.shipping_product_identity import product_identity
+from app.services.shipping_product_identity import plain_label, product_identity
 from app.utils.exceptions import ConflictError, ExternalServiceError, NotFoundError, ValidationError
 from app.utils.pdf_helpers import filter_picklines
 from app.utils.timezone import to_utc_iso_z
@@ -245,48 +245,36 @@ class ShipmentService:
             result["recipient"] = contact.recipient
         return result
 
-    def catalog(self) -> list[dict]:
-        # Local reads do not call Inflow or rewrite stored product identities/weights.
-        products = {}
-        priorities = {}
-        for (data,) in self.db.query(Order.inflow_data).filter(Order.inflow_data.isnot(None)).yield_per(200):
-            for line in (data or {}).get("lines", []):
-                if not isinstance(line, dict) or InflowService._is_service_line(line):
-                    continue
-                product_id = str(line.get("productId") or "")
-                if not product_id:
-                    continue
-                identity = product_identity(product_id, line)
-                previous = products.get(product_id)
-                if previous is None or identity.name_priority > priorities[product_id]:
-                    products[product_id] = {"product_id": product_id, "name": identity.name,
-                        "sku": identity.sku or (previous or {}).get("sku", ""),
-                        "weight_lb": None, "updated_at": None}
-                    priorities[product_id] = identity.name_priority
-                elif not previous["sku"] and identity.sku:
-                    previous["sku"] = identity.sku
-        for product in self.db.query(ShippingProduct).all():
-            previous = products.get(product.product_id)
-            identity = product_identity(product.product_id, saved=product)
-            use_saved = previous is None or identity.name_priority >= priorities[product.product_id]
-            products[product.product_id] = {
+    def catalog(self, *, lock=False) -> list[dict]:
+        """Only an active inFlow catalog refresh establishes membership."""
+        query = self.db.query(ShippingProduct).filter(
+            ShippingProduct.inflow_active.is_(True)).order_by(ShippingProduct.product_id)
+        if lock:
+            query = query.populate_existing().with_for_update()
+        products = []
+        for product in query.all():
+            sku = plain_label(product.sku, 255)
+            name = plain_label(product.name)
+            if sku.casefold() == product.product_id.casefold():
+                sku = ""
+            if name.casefold() == product.product_id.casefold():
+                name = ""
+            products.append({
                 "product_id": product.product_id,
-                "name": identity.name if use_saved else previous["name"],
-                "sku": identity.sku or (previous or {}).get("sku", ""),
+                "name": name or sku or "Unnamed inFlow product",
+                "sku": sku,
                 "weight_lb": float(product.weight_lb) if product.weight_lb is not None else None,
                 "updated_at": to_utc_iso_z(product.updated_at),
-            }
-        return sorted(products.values(), key=lambda product: product["name"].casefold())
+            })
+        return sorted(products, key=lambda product: product["name"].casefold())
 
     def save_weight(self, product_id: str, update: ProductWeightUpdate, actor: str):
         if len(product_id) > 255 or not product_id.strip():
             raise ValidationError("Invalid product ID")
-        product = self.db.get(ShippingProduct, product_id)
-        if product is None:
-            product = ShippingProduct(product_id=product_id)
-            self.db.add(product)
-        identity = product_identity(product_id, {"name": update.name, "sku": update.sku})
-        product.name, product.sku = identity.name, identity.sku
+        product = self.db.get(ShippingProduct, product_id, with_for_update=True, populate_existing=True)
+        if product is None or not product.inflow_active:
+            raise ConflictError("Refresh the active inFlow catalog before editing this product.")
+        # Names and SKUs belong to inFlow, including when the browser has an older copy.
         product.weight_lb = Decimal(str(update.weight_lb)).quantize(Decimal("0.001"), rounding=ROUND_UP)
         product.updated_by, product.updated_at = actor, datetime.utcnow()
         AuditService(self.db).log_action("shipping_product", product_id, "weight_updated", actor,
@@ -295,10 +283,10 @@ class ShipmentService:
 
     def import_catalog(self, actor: str) -> int:
         if not settings.inflow_api_key:
-            raise ValidationError("Configure the Inflow integration before importing products")
-        count = 0
+            raise ValidationError("Configure the inFlow integration before importing products")
+        active = {}
         headers = {"Authorization": f"Bearer {settings.inflow_api_key}", "Accept": "application/json;version=2024-03-12"}
-        # Import product identity only: unknown units must never become guessed weights.
+        # Validate every page before changing the currently visible catalog.
         try:
             with httpx.Client(timeout=45) as client:
                 for skip in range(0, 100000, 100):
@@ -307,27 +295,40 @@ class ShipmentService:
                     response.raise_for_status()
                     batch = response.json()
                     if not isinstance(batch, list):
-                        raise ValueError("Invalid Inflow catalog response")
+                        raise ValueError("Invalid inFlow catalog response")
                     if not batch:
                         break
                     for record in batch:
-                        product_id = str(record.get("productId") or "")
-                        if not product_id or InflowService._is_service_line(record):
+                        if not isinstance(record, dict):
+                            raise ValueError("Invalid inFlow product")
+                        if record.get("isActive", True) is not True or InflowService._is_service_line(record):
                             continue
-                        product = self.db.get(ShippingProduct, product_id)
-                        if product is None:
-                            product = ShippingProduct(product_id=product_id)
-                            self.db.add(product)
-                        identity = product_identity(product_id, record)
-                        product.name, product.sku = identity.name, identity.sku
-                        product.updated_by = actor
-                        self.db.flush()
-                        count += 1
+                        product_id = str(record.get("productId") or "").strip()
+                        if not product_id or len(product_id) > 255 or product_id in active:
+                            raise ValueError("Missing or repeated inFlow product ID")
+                        sku = plain_label(record.get("sku"), 255)
+                        if sku.casefold() == product_id.casefold():
+                            sku = ""
+                        name = plain_label(record.get("name")) or plain_label(record.get("productName"))
+                        active[product_id] = (name or sku or "Unnamed inFlow product", sku)
                 else:
-                    raise ValueError("Inflow catalog exceeded the import limit")
+                    raise ValueError("inFlow catalog exceeded the import limit")
         except (httpx.HTTPError, ValueError) as exc:
             self.db.rollback()
             raise ExternalServiceError("Inflow", "catalog import") from exc
+
+        # Keep historical product IDs and their weights available to existing orders.
+        existing = self.db.query(ShippingProduct).order_by(ShippingProduct.product_id).populate_existing().with_for_update()
+        saved = {p.product_id: p for p in existing.all()}
+        for product_id, product in saved.items():
+            product.inflow_active = product_id in active
+        for product_id, (name, sku) in active.items():
+            product = saved.get(product_id)
+            if product is None:
+                product = ShippingProduct(product_id=product_id, inflow_active=True, updated_by=actor)
+                self.db.add(product)
+            product.name, product.sku = name, sku
+        count = len(active)
         AuditService(self.db).log_system_action("shipping_catalog_imported", user_id=actor, audit_metadata={"count": count})
         self.db.commit()
         return count

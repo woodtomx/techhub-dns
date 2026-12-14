@@ -1,0 +1,15 @@
+Use the active inFlow catalog for shipping weights and ignore historical BigCommerce products
+
+Replace the merged order-history list with the last complete refresh of
+active inFlow physical products. Mark membership in migration 0028 and
+preserve weights by inFlow product ID when products retire or return.
+Keep historical records available to packing.
+
+Display missing SKUs explicitly. Prevent weight saves from creating new
+catalog entries or rewriting inFlow names and SKUs. Count unrelated CSV
+records as skipped and restrict review and import to active SKU matches.
+Recheck membership before saving and preserve prior weights.
+
+Update README and shipping instructions with the first admin refresh.
+Cover failed refreshes, retired products, missing SKUs, stale previews,
+historical orders and repeat imports with regression tests.

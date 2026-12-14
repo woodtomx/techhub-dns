@@ -16,6 +16,7 @@ from app.models.shipment import ShippingProduct
 from app.schemas.shipment import ProductWeightUpdate
 from app.services.shipment_service import ShipmentService, shipping_items
 from app.services.shipping_product_identity import product_identity
+from app.utils.exceptions import ConflictError, ExternalServiceError
 
 SPEC = '<p><strong>Ports:</strong>2x HDMI<br>Weight: 35.93 lbs</p>'
 
@@ -49,7 +50,7 @@ def test_order_product_name_beats_html_description_and_survives_partial_pick_met
         "description": SPEC, "quantity": {"standardQuantity": "2"}}])
     assert shipping_items(order) == [{"product_id": "monitor-id", "name": "Dell UltraSharp 49 Monitor",
         "sku": "DMU4924DW", "quantity": 2}]
-    assert ShipmentService(db).catalog()[0]["name"] == "Dell UltraSharp 49 Monitor"
+    assert ShipmentService(db).catalog() == []
 
 
 @pytest.mark.parametrize("description", [SPEC, '&lt;div&gt;Specifications&lt;/div&gt;',
@@ -67,26 +68,27 @@ def test_product_name_entities_plain_description_and_id_fallback():
 
 def test_stored_html_name_is_corrected_on_read_without_changing_saved_weight(db):
     add_order(db, product_line())
-    saved = ShippingProduct(product_id="monitor-id", name=SPEC, sku="DMU4924DW", weight_lb=Decimal("35.930"))
+    saved = ShippingProduct(product_id="monitor-id", name=SPEC, sku="DMU4924DW", weight_lb=Decimal("35.930"), inflow_active=True)
     db.add(saved);db.commit()
     result = ShipmentService(db).catalog()[0]
-    assert result["name"] == "Dell UltraSharp 49 Monitor"
+    assert result["name"] == "DMU4924DW"
     assert result["weight_lb"] == 35.93
     assert saved.name == SPEC and saved.weight_lb == Decimal("35.930")
     assert not db.is_modified(saved)
 
 
 def test_stored_html_without_order_metadata_falls_back_to_sku(db):
-    db.add(ShippingProduct(product_id="monitor-id", name=SPEC, sku="DMU4924DW", weight_lb=Decimal("35.930")))
+    db.add(ShippingProduct(product_id="monitor-id", name=SPEC, sku="DMU4924DW", weight_lb=Decimal("35.930"), inflow_active=True))
     db.commit()
     assert ShipmentService(db).catalog()[0]["name"] == "DMU4924DW"
     assert ShipmentService(db).catalog()[0]["weight_lb"] == 35.93
 
 
 def test_html_from_later_order_cannot_replace_actual_name(db):
+    db.add(ShippingProduct(product_id="monitor-id", name="Current catalog monitor", inflow_active=True))
     add_order(db, product_line())
     add_order(db, product_line(name=""), identifier="order-2")
-    assert ShipmentService(db).catalog()[0]["name"] == "Dell UltraSharp 49 Monitor"
+    assert ShipmentService(db).catalog()[0]["name"] == "Current catalog monitor"
 
 
 def test_imported_catalog_name_is_used_in_queue_and_packing(db):
@@ -115,11 +117,16 @@ def test_catalog_import_replaces_legacy_html_but_keeps_weight(db, monkeypatch):
     assert saved.weight_lb == Decimal("35.930")
 
 
-def test_weight_save_does_not_persist_html_as_name(db):
+def test_weight_save_cannot_create_products_or_replace_catalog_identity(db):
     svc = ShipmentService(db)
-    svc.save_weight("monitor-id", ProductWeightUpdate(name=SPEC, sku="DMU4924DW", weight_lb=35.93), "admin")
+    update = ProductWeightUpdate(name=SPEC, sku="wrong", weight_lb=35.93)
+    with pytest.raises(ConflictError):
+        svc.save_weight("monitor-id", update, "admin")
+    db.add(ShippingProduct(product_id="monitor-id", name="inFlow monitor", sku="DMU4924DW", inflow_active=True))
+    db.commit()
+    svc.save_weight("monitor-id", update, "admin")
     product = db.get(ShippingProduct, "monitor-id")
-    assert product.name == "DMU4924DW"
+    assert (product.name, product.sku) == ("inFlow monitor", "DMU4924DW")
     assert product.weight_lb == Decimal("35.930")
 
 
@@ -135,10 +142,45 @@ def test_same_product_across_orders_shares_weight_but_duplicate_skus_remain_sepa
     other["productId"] = "other-monitor-id"
     add_order(db, other, identifier="order-3")
     db.add_all([
-        ShippingProduct(product_id="monitor-id", name="Dell UltraSharp 49 Monitor", sku="DMU4924DW", weight_lb=Decimal("35.930")),
-        ShippingProduct(product_id="other-monitor-id", name="Other monitor", sku="DMU4924DW", weight_lb=Decimal("20.000"))])
+        ShippingProduct(product_id="monitor-id", name="Dell UltraSharp 49 Monitor", sku="DMU4924DW", weight_lb=Decimal("35.930"), inflow_active=True),
+        ShippingProduct(product_id="other-monitor-id", name="Other monitor", sku="DMU4924DW", weight_lb=Decimal("20.000"), inflow_active=True)])
     db.commit()
     products = {product["product_id"]: product for product in ShipmentService(db).catalog()}
     assert len(products) == 2
     assert products["monitor-id"]["weight_lb"] == 35.93
     assert products["other-monitor-id"]["weight_lb"] == 20
+
+
+def test_refresh_replaces_membership_only_after_last_page_and_keeps_weights(db, monkeypatch):
+    from app.config import settings
+    monkeypatch.setattr(settings, "inflow_api_key", "test-only")
+    db.add(ShippingProduct(product_id="retired", name="Old", sku="OLD", weight_lb=12, inflow_active=True))
+    db.commit()
+    add_order(db, product_line())
+    svc = ShipmentService(db)
+    uid = "c8e916b0-61a3-419a-8a9f-554bd53f1285"
+    records = [{"productId": uid, "name": "Dock", "sku": None, "isActive": True},
+               {"productId": "inactive", "name": "Inactive", "isActive": False},
+               {"productId": "service", "name": "Labor", "isService": True},
+               {"productId": "monitor-id", "name": "Current monitor", "sku": "NEW"}]
+    client = httpx.Client
+    fail = True
+
+    def handler(request):
+        assert request.url.params["filter[isActive]"] == "true"
+        if request.url.params["skip"] == "0":
+            return httpx.Response(200, json=records)
+        return httpx.Response(503 if fail else 200, json=[])
+
+    with patch("app.services.shipment_service.httpx.Client",
+               side_effect=lambda **kw: client(transport=httpx.MockTransport(handler), **kw)):
+        with pytest.raises(ExternalServiceError):
+            svc.import_catalog("admin")
+        assert [p["sku"] for p in svc.catalog()] == ["OLD"]
+        fail = False
+        assert svc.import_catalog("admin") == 2
+        assert [(p["name"], p["sku"]) for p in svc.catalog()] == [("Current monitor", "NEW"), ("Dock", "")]
+        assert db.get(ShippingProduct, "retired").weight_lb == 12
+        records[:] = [{"productId": "retired", "name": "Back", "sku": "NEW-SKU"}]
+        assert svc.import_catalog("admin") == 1
+        assert [(p["sku"], p["weight_lb"]) for p in svc.catalog()] == [("NEW-SKU", 12)]

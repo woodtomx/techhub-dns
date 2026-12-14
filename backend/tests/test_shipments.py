@@ -64,7 +64,7 @@ def db(tmp_path):
     session = sessionmaker(bind=engine, autoflush=False)()
     order = Order(id="order-1", inflow_order_id="TH-SANDBOX", status="shipping", qa_method="Shipping", qa_completed_at=datetime.utcnow(),
                   inflow_data={"lines": [line("laptop", 2)], "pickLines": [line("laptop", 2)], "packLines": []})
-    session.add_all([ShippingContact(id="contact-1", label="Test Recipient", recipient=RECIPIENT, search_text="test recipient"), order, ShippingProduct(product_id="laptop", name="Laptop", sku="laptop", weight_lb=Decimal("3.125"))])
+    session.add_all([ShippingContact(id="contact-1", label="Test Recipient", recipient=RECIPIENT, search_text="test recipient"), order, ShippingProduct(product_id="laptop", name="Laptop", sku="laptop", weight_lb=Decimal("3.125"), inflow_active=True)])
     session.commit()
     yield session
     session.close()
