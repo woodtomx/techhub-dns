@@ -10,7 +10,7 @@ import ShippingWorkspace from "./ShippingWorkspace";
 
 const auth = vi.hoisted(() => ({ isAdmin: false }));
 vi.mock("../contexts/AuthContext", () => ({ useAuth: () => auth }));
-vi.mock("../api/shipping", () => ({ shippingApi: { workspace: vi.fn(), contacts: vi.fn(), save: vi.fn(), releasePacking: vi.fn(), download: vi.fn(), retryInflow: vi.fn() } }));
+vi.mock("../api/shipping", () => ({ shippingApi: { workspace: vi.fn(), contacts: vi.fn(), save: vi.fn(), releasePacking: vi.fn(), download: vi.fn(), retryInflow: vi.fn(), create: vi.fn(), print: vi.fn() } }));
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn(), info: vi.fn() } }));
 
 const destination: Recipient = { name: "Saved Galveston Receiver", company: "Example Office", phone: "4095550100",
@@ -209,6 +209,44 @@ it("shows the Ship tab preview for each sandbox box without a write button", asy
     expect(preview.getByText("111")).toBeInTheDocument();
     expect(preview.getByText("222")).toBeInTheDocument();
     expect(preview.queryByRole("button")).toBeNull();
+});
+
+it("requires confirmation before syncing an already shipped sandbox order and never reprints", async () => {
+    auth.isAdmin = true;
+    const saved = savedWorkspace("created");
+    saved.eligible = false;
+    saved.order_status = "delivered";
+    saved.can_sync_test_orders = true;
+    saved.shipment!.inflow_orders = [{ number: "TH-EXAMPLE", status: "preview", boxes: [
+        { sequence: 1, name: "Box 1", container: "FEDEX-111", tracking: "111", quantity: 6 },
+    ] }];
+    vi.mocked(shippingApi.workspace).mockResolvedValue(saved);
+    vi.mocked(shippingApi.retryInflow).mockResolvedValue(saved.shipment!);
+    const user = openWorkspace();
+    await user.click(await screen.findByRole("button", { name: "Sync test orders to inFlow" }));
+    expect(screen.getByRole("dialog")).toHaveTextContent("TH-EXAMPLE · 6 units · 111");
+    expect(shippingApi.retryInflow).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "Confirm test orders and sync" }));
+    expect(shippingApi.retryInflow).toHaveBeenCalledWith("order-1", 7, "saved-draft");
+    expect(shippingApi.print).not.toHaveBeenCalled();
+    expect(shippingApi.create).not.toHaveBeenCalled();
+});
+
+it("offers an unchecked per-shipment test sync choice when creating labels on dev", async () => {
+    auth.isAdmin = true;
+    const saved = savedWorkspace();
+    saved.can_sync_test_orders = true;
+    saved.shipment!.draft.rate_quote = { options: [{ service_type: "FEDEX_GROUND", name: "Ground", amount: "9.00", currency: "USD" }],
+        quoted_at: "", expires_at: "2099-01-01T00:00:00Z", ship_date: "", environment: "sandbox" };
+    vi.mocked(shippingApi.workspace).mockResolvedValue(saved);
+    vi.mocked(shippingApi.create).mockResolvedValue(savedWorkspace("created").shipment!);
+    const user = openWorkspace();
+    await user.click(await screen.findByRole("button", { name: "Create FedEx sandbox shipment & print labels" }));
+    const choice = screen.getByRole("checkbox", { name: /Sync test orders to inFlow/ });
+    expect(choice).not.toBeChecked();
+    await user.click(choice);
+    await user.click(screen.getByRole("button", { name: "Create test shipment" }));
+    expect(shippingApi.create).toHaveBeenCalledWith("order-1", 7, false, "saved-draft");
 });
 
 it("retries only inFlow when FedEx has already created the labels", async () => {

@@ -86,10 +86,17 @@ def order_delivery_details(order: Order) -> dict:
 
 
 class ShipmentService:
-    def __init__(self, db, carrier=None, *, is_admin=False):
+    def __init__(self, db, carrier=None, *, is_admin=False, allow_test_sync=False):
         self.db = db
         self.carrier = carrier or FedExService()
         self.is_admin = is_admin
+        self.allow_test_sync = is_admin and allow_test_sync and self.carrier.environment == "sandbox"
+
+    def confirm_test_sync(self, shipment, revision, shipment_id):
+        if not self.allow_test_sync or self.carrier.environment != "sandbox":
+            raise ConflictError("Only a signed-in administrator on TechHub dev can send sandbox tracking to inFlow.")
+        if shipment.id != shipment_id or shipment.revision != revision:
+            raise ConflictError("Shipment changed. Reopen it and confirm the test orders again.")
 
     def validate_recipient(self, draft: PackingDraft):
         if draft.manual_address_override:
@@ -199,7 +206,7 @@ class ShipmentService:
         draft = dict(shipment.draft)
         draft.pop("approved_locations", None)
         sync = draft.pop("inflow_sync", None)
-        if shipment.environment == "sandbox" and shipment.status == "created" and db is not None:
+        if not sync and shipment.environment == "sandbox" and shipment.status == "created" and db is not None:
             # Existing sandbox labels can preview the mapping without being recreated.
             sync = prepare_sync(db, shipment)
         if (draft.get("rate_quote") or {}).get("policy") != "cheapest_only":
@@ -244,6 +251,7 @@ class ShipmentService:
         contact = self.db.get(ShippingContact, contact_id) if contact_id and not existing else None
         result = {
             "location_conflict": mixed_locations(members),
+            "can_sync_test_orders": self.allow_test_sync,
             "order_number": order.inflow_order_id, "order_status": order.status,
             "order_ids": member_ids, "orders": [{"id": member.id, "order_number": member.inflow_order_id,
                 "delivery_details": order_delivery_details(member)} for member in members],
@@ -559,11 +567,14 @@ class ShipmentService:
         self.db.commit()
         return order_ids
 
-    def create(self, order_id: str, revision: int, actor: str, *, confirm_high_shipping_cost: bool = False) -> Shipment:
+    def create(self, order_id: str, revision: int, actor: str, *, confirm_high_shipping_cost: bool = False,
+               confirmed_test_shipment_id: str | None = None) -> Shipment:
         order = self.order(order_id, ready=True)
         shipment = self.get(order_id)
         if shipment is None:
             raise ValidationError("Save and review the packing plan first")
+        if confirmed_test_shipment_id is not None:
+            self.confirm_test_sync(shipment, revision, confirmed_test_shipment_id)
         if shipment.status == "processing_response":
             return self.finalize(shipment, actor)
         if shipment.status not in {"draft", "rejected"}:
@@ -600,9 +611,9 @@ class ShipmentService:
         shipment.carrier_response = response
         shipment.status = "processing_response"
         self.db.commit()  # Keep tracking and label data even if later processing fails.
-        return self.finalize(shipment, actor)
+        return self.finalize(shipment, actor, confirmed_test=confirmed_test_shipment_id is not None)
 
-    def finalize(self, shipment: Shipment, actor: str) -> Shipment:
+    def finalize(self, shipment: Shipment, actor: str, *, confirmed_test=False) -> Shipment:
         # Lock the saved response for local processing. This transaction contains
         # no network calls, and rolls back to processing_response if interrupted.
         claimed = self.db.query(Shipment).filter(
@@ -620,21 +631,22 @@ class ShipmentService:
             return shipment
         shipment.master_tracking_number, shipment.packages = tracking, packages
         shipment.status, shipment.last_error = "created", None
-        if shipment.environment == "production":
-            shipment.draft = {**shipment.draft, "inflow_sync": prepare_sync(self.db, shipment)}
+        send_test = confirmed_test and self.allow_test_sync and shipment.environment == self.carrier.environment == "sandbox"
+        if shipment.environment == "production" or send_test:
+            shipment.draft = {**shipment.draft, "inflow_sync": prepare_sync(self.db, shipment, confirmed_test=send_test)}
         self.db.flush()
         for index in range(len(packages)):
             self.queue_label(shipment, index, actor, automatic=True)
         for member_id in shipment.draft.get("order_ids") or [shipment.order_id]:
             AuditService(self.db).log_order_action(member_id, "fedex_shipment_created", actor,
                 audit_metadata={"shipment_id": shipment.id, "tracking": tracking, "environment": shipment.environment,
-                                "order_ids": shipment.draft.get("order_ids") or [shipment.order_id]})
+                                "test_inflow_confirmed": send_test, "order_ids": shipment.draft.get("order_ids") or [shipment.order_id]})
         self.db.commit()
-        if shipment.environment == "production" and self.carrier.environment == "production":
+        if send_test or shipment.environment == self.carrier.environment == "production":
             # Label creation and the print queue are already durable. A failed inFlow
             # update must never lead the client to purchase another shipment.
             try:
-                return sync_created(self.db, shipment, actor, carrier_environment=self.carrier.environment)
+                return sync_created(self.db, shipment, actor, carrier_environment=self.carrier.environment, confirmed_test=send_test)
             except Exception as exc:
                 self.db.rollback()
                 self.db.refresh(shipment)
@@ -642,11 +654,24 @@ class ShipmentService:
                                shipment.id, type(exc).__name__)
         return shipment
 
-    def retry_inflow(self, order_id: str, revision: int, actor: str) -> Shipment:
+    def retry_inflow(self, order_id: str, revision: int, actor: str, *, confirmed_test_shipment_id=None) -> Shipment:
         self.order(order_id)
         shipment = self.get(order_id)
         if not shipment or shipment.revision != revision:
             raise ConflictError("Shipment changed. Refresh before retrying inFlow.")
+        if shipment.environment == "sandbox" or confirmed_test_shipment_id is not None:
+            shipment = self.db.query(Shipment).filter_by(id=shipment.id).populate_existing().with_for_update().one()
+            self.confirm_test_sync(shipment, revision, confirmed_test_shipment_id)
+            if shipment.environment != "sandbox" or shipment.status != "created" or not shipment.packages:
+                raise ConflictError("Only a completed sandbox shipment with saved labels can update inFlow.")
+            if not shipment.draft.get("inflow_sync"):
+                # Historical shipments retain the label time even after a later dock handoff.
+                state = prepare_sync(self.db, shipment, confirmed_test=True, label_date=shipment.updated_at)
+                shipment.draft = {**shipment.draft, "inflow_sync": state}
+            AuditService(self.db).log_order_action(order_id, "fedex_test_inflow_confirmed", actor,
+                audit_metadata={"shipment_id": shipment.id, "order_ids": shipment.draft.get("order_ids") or [shipment.order_id]})
+            self.db.commit()
+            return sync_created(self.db, shipment, actor, carrier_environment=self.carrier.environment, confirmed_test=True)
         return sync_created(self.db, shipment, actor, carrier_environment=self.carrier.environment)
 
     def queue_label(self, shipment: Shipment, index: int, actor: str, *, automatic=False) -> PrintJob:

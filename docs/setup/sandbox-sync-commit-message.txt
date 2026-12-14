@@ -1,0 +1,14 @@
+Allow dev admins to sync saved FedEx sandbox labels to inFlow test orders
+
+Add an explicit per-shipment choice when creating sandbox labels and a
+confirmation action in Shipment history for previously shipped test orders.
+Require the signed-in dev admin, trusted deployment, request origin, saved
+shipment ID and revision. Keep preview as the default and never bulk-sync.
+
+Reuse each box's saved tracking number, quantities, serials and label date.
+Check live picks, pause for active picking, preserve prior shipments and
+verify the Ship tab after the write. Reconcile unfinished orders on retry
+without buying labels, reprinting or changing the TechHub handoff.
+
+Document test-only use, setup and recovery. Cover a shipped six-of-nine
+partial order, two boxes, retries, role checks and confirmation dialogs.

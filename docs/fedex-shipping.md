@@ -80,8 +80,8 @@ Sandbox tracking numbers and labels must not be used for real deliveries.
    job means SumatraPDF returned success; physically check the label and barcode.
 
 Creation and printing leave the existing order's Shipping/Work Area status intact.
-They do not mark the order Delivered, write sandbox tracking into real carrier
-fields, move it to the dock, fulfill Inflow, notify a customer, or book a pickup.
+The optional dev admin test sync updates inFlow separately and can fulfill units
+in the connected account. Label printing by itself never triggers that update.
 The existing manual carrier-handoff action remains available for normal operations.
 The sandbox request specifies an existing scheduled pickup; it does not create one.
 
@@ -123,14 +123,35 @@ downloads remain available.
    A shows both tracking numbers. B shows only the Box 1 number. An item sent
    using **Use as box** gets its own container and tracking number.
 
-### Production integration and recovery
+### Sending sandbox tracking to test orders
 
-The current FedEx client is fixed to sandbox. Both the trusted carrier client
-and the stored shipment must indicate production for a write, including a retry.
-Switching branches or editing the browser request cannot activate live shipping.
-The preview shows saved package assignments. It does not test inFlow permissions
-or check live picks. Validate the following with an isolated company and an
-approved production carrier integration before rollout.
+**This writes to the connected inFlow account.** Verify every listed order
+is a test, including each member of a combined shipment. TechHub cannot infer
+this from an order number or product category. FedEx remains in sandbox.
+
+- **Already marked shipped** — Sign in as an admin on
+  [TechHub dev](https://dev-techhub.pythonanywhere.com/shipping?tab=history).
+  Find the saved shipment in **Shipment history**, choose **Open shipment / labels**
+  and **Sync test orders to inFlow**. Check quantities and tracking, then choose
+  **Confirm test orders and sync**. Repeat for each test shipment you intend to
+  update. This does not create or reprint labels, reopen the order, or repeat a
+  handoff. A handoff without saved labels has no tracking to send.
+- **New labels** — In the creation dialog, check **Sync test orders to inFlow
+  after labels are saved** to run the update after labels and print jobs are
+  saved. Leaving it unchecked keeps the preview. If processing was interrupted,
+  finish the saved response and use the history action if it still shows preview.
+- **Picking is active** — Verify the picked units in inFlow. If picking for this
+  shipment is finished, end the active picking session there, verify the picked
+  quantities remain correct, then use **Retry inFlow only** in TechHub. For 6
+  picked out of 9, the saved boxes must account for those 6. Leave the other 3
+  unpicked. TechHub never ends a picking session automatically.
+
+The server checks the dev checkout, host, same-origin JSON request, normal admin
+sign-in, shipment ID and revision. The feature needs existing inFlow read/write
+access. It adds no credentials, migration, printer setting or environment flag.
+Deployment and opening history send nothing. Production hosts cannot opt in.
+
+### Verification and recovery
 
 - The backend commits the labels and print jobs first. It then reads each affected
   inFlow sales order, verifies the available picks, and appends pack and ship lines
@@ -139,8 +160,8 @@ approved production carrier integration before rollout.
   Normal TechHub delivery, pickup and **Mark Shipped** remain separate.
 - Each sales order gets only its own quantities and serials. Existing pack and ship
   lines stay in place. Multiple partial legs for one sales order share one update.
-  The local single tracking field holds the first applicable number. The shipment
-  keeps all the per-box numbers.
+  Sandbox tracking stays on the shipment and the confirmed inFlow test order.
+  The local carrier handoff fields remain unchanged.
 - **Synced** requires a matching readback. For an unconfirmed update, check the
   order's picks and existing containers in inFlow. Choose **Retry inFlow only**
   to recheck unfinished orders using the saved assignments. This skips confirmed

@@ -61,7 +61,11 @@ class ShipmentCreate(ShippingSchema):
 
 
 
-class ShipmentCreationRequest(ShipmentCreate):
+class InflowSyncRequest(ShipmentCreate):
+    confirmed_test_shipment_id: str | None = Field(default=None, min_length=1, max_length=36)
+
+
+class ShipmentCreationRequest(InflowSyncRequest):
     confirm_high_shipping_cost: bool = Field(default=False, strict=True)
 
 

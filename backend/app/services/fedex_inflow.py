@@ -27,9 +27,10 @@ def _require(condition):
         raise ReviewRequired(REVIEW)
 
 
-def prepare_sync(db, shipment):
+def prepare_sync(db, shipment, *, confirmed_test=False, label_date=None):
     """Store the routing and date with the labels before starting any external work."""
     ids = shipment.draft.get("order_ids") or [shipment.order_id]
+    writing = shipment.environment == "production" or confirmed_test
     orders = {o.id: o for o in db.query(Order).filter(Order.id.in_(ids)).all()}
     entries = {}
     for key in ids:
@@ -37,7 +38,7 @@ def prepare_sync(db, shipment):
         entries[key] = {
             "sales_id": order.inflow_sales_order_id if order else None,
             "number": order.inflow_order_id if order else key,
-            "status": "pending" if shipment.environment == "production" else "preview",
+            "status": "pending" if writing else "preview",
             "boxes": [],
         }
     seen = set()
@@ -62,8 +63,8 @@ def prepare_sync(db, shipment):
     except (ReviewRequired, KeyError, TypeError, AttributeError):
         for entry in entries.values():
             entry.update(status="blocked", error="Review missing or ambiguous FedEx package assignments.")
-    state = {"date": datetime.utcnow().replace(microsecond=0).isoformat() + "Z", "orders": entries}
-    if shipment.environment == "production":
+    state = {"date": (label_date or datetime.utcnow()).replace(microsecond=0).isoformat() + "Z", "orders": entries}
+    if writing:
         # Freeze each leg's data before a webhook can replace the local picks. These
         # payloads stay server-side and are never regenerated on retry.
         state["plans"] = {}
@@ -102,6 +103,7 @@ def _confirmed(order, packs, ships):
                     if p.get("salesOrderPackLineId") in pack_ids or p.get("containerNumber") in expected_containers]
     if not actual_ships and not actual_packs:
         return False
+    _require(order.get("showShipping") is True)
     def ship_signature(s):
         return (s.get("salesOrderShipLineId"), s.get("carrier"), tuple(s.get("containers") or ()),
                 s.get("trackingNumber"), bool(s.get("shippedDate")))
@@ -176,13 +178,16 @@ def _send(inflow, sales_id, by_leg, ships):
     _require(live and live.get("salesOrderId") == sales_id and not live.get("isCancelled"))
     if _confirmed(live, packs, ships):
         return
-    _require(live.get("customerId") and live.get("timestamp") and live.get("source"))
+    if live.get("isPicking"):
+        raise ReviewRequired("Picking is active in inFlow. Verify the picked quantities, end the picking session in inFlow, then retry here.")
+    _require(live.get("customerId") and live.get("timestamp"))
     _validate_picks(packs, _remaining(live), exact=False)
     # The pick helper aggregates by product. Never guess which lot was put in a box.
     for pack in packs:
         lots = {p.get("lotId") for p in live["pickLines"] if p.get("productId") == pack["productId"]}
         _require(lots == {pack.get("lotId")})
-    payload = {key: live[key] for key in ("salesOrderId", "customerId", "timestamp", "source")}
+    payload = {key: live[key] for key in ("salesOrderId", "customerId", "timestamp")}
+    payload["source"] = live.get("source") or "TechHub"
     payload.update(showShipping=True, packLines=live.get("packLines", []) + packs,
                    shipLines=live.get("shipLines", []) + ships)
     inflow.put_shipping_lines_sync(payload)
@@ -190,12 +195,13 @@ def _send(inflow, sales_id, by_leg, ships):
     _require(confirmed and confirmed.get("salesOrderId") == sales_id and _confirmed(confirmed, packs, ships))
 
 
-def sync_created(db, shipment, actor, *, carrier_environment):
+def sync_created(db, shipment, actor, *, carrier_environment, confirmed_test=False):
     """Retry only unfinished sales orders. Never submit to FedEx or print here."""
     state = shipment.draft.get("inflow_sync")
-    if (shipment.status != "created" or shipment.environment != "production"
-            or carrier_environment != "production" or not state):
-        raise ConflictError("Only saved production FedEx labels can update inFlow.")
+    expected = "sandbox" if confirmed_test else "production"
+    if (shipment.status != "created" or shipment.environment != expected
+            or carrier_environment != expected or not state or "plans" not in state):
+        raise ConflictError("Confirm this saved test shipment on TechHub dev before updating inFlow.")
     groups = defaultdict(list)
     for owner, row in state["orders"].items():
         if row["status"] in {"pending", "failed"}:
@@ -230,8 +236,9 @@ def sync_created(db, shipment, actor, *, carrier_environment):
             row.update(status="failed" if error else "synced", error=error)
             if not error:
                 local = db.query(Order).filter_by(id=owner).populate_existing().with_for_update().one()
-                local.carrier_name = "FedEx"
-                local.tracking_number = row["boxes"][0]["tracking"]
+                if not confirmed_test:
+                    local.carrier_name = "FedEx"
+                    local.tracking_number = row["boxes"][0]["tracking"]
                 if local.parent_order_id or local.remainder_order_id or local.has_remainder:
                     snapshot = dict(local.inflow_data or {})
                     containers = {line["containerNumber"] for line in by_leg[owner]}
@@ -244,7 +251,7 @@ def sync_created(db, shipment, actor, *, carrier_environment):
                         snapshot[field] = existing + [line for line in lines if line[id_field] not in known]
                     local.inflow_data = snapshot
             AuditService(db).log_order_action(owner, "fedex_inflow_" + row["status"], actor,
-                audit_metadata={"shipment_id": shipment_id, "box_count": len(row["boxes"])})
+                audit_metadata={"shipment_id": shipment_id, "box_count": len(row["boxes"]), "environment": expected})
         current.draft = {**current.draft, "inflow_sync": latest}
         db.commit()
     db.refresh(shipment)

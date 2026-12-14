@@ -122,6 +122,7 @@ export interface ShipmentHistory {
 }
 
 export interface ShippingWorkspace {
+    can_sync_test_orders?: boolean;
     location_conflict?: boolean;
     order_ids: string[];
     orders: ShippingOrderReference[];
@@ -156,8 +157,9 @@ export interface WeightPreview {
 const weightUpload = { headers: { "Content-Type": "multipart/form-data" }, timeout: 120000 };
 
 export const shippingApi = {
-    retryInflow: async (orderId: string, revision: number): Promise<Shipment> =>
-        (await apiClient.post(`/shipping/orders/${orderId}/inflow-sync`, { expected_revision: revision }, { timeout: 100000 })).data,
+    retryInflow: async (orderId: string, revision: number, confirmedTestShipmentId?: string): Promise<Shipment> =>
+        (await apiClient.post(`/shipping/orders/${orderId}/inflow-sync`, { expected_revision: revision,
+            confirmed_test_shipment_id: confirmedTestShipmentId }, { timeout: 100000 })).data,
     addressBook: async (search = ""): Promise<ShippingContact[]> => (await apiClient.get<{ contacts: ShippingContact[] }>("/shipping/contacts", { params: { search } })).data.contacts,
     products: async (): Promise<ShippingProduct[]> => (await apiClient.get<{ products: ShippingProduct[] }>("/shipping/products")).data.products,
     saveProduct: async (product: ShippingProduct) => apiClient.put(`/shipping/products/${encodeURIComponent(product.product_id)}`, {
@@ -190,8 +192,9 @@ export const shippingApi = {
     },
     save: async (orderId: string, plan: PackingPlan, revision: number): Promise<Shipment> =>
         (await apiClient.put(`/shipping/orders/${orderId}/packing`, { ...plan, expected_revision: revision })).data,
-    create: async (orderId: string, revision: number, confirmHighShippingCost = false): Promise<Shipment> =>
-        (await apiClient.post(`/shipping/orders/${orderId}/create`, { expected_revision: revision, confirm_high_shipping_cost: confirmHighShippingCost }, { timeout: 100000 })).data,
+    create: async (orderId: string, revision: number, confirmHighShippingCost = false, confirmedTestShipmentId?: string): Promise<Shipment> =>
+        (await apiClient.post(`/shipping/orders/${orderId}/create`, { expected_revision: revision,
+            confirm_high_shipping_cost: confirmHighShippingCost, confirmed_test_shipment_id: confirmedTestShipmentId }, { timeout: 100000 })).data,
     rates: async (orderId: string, revision: number): Promise<Shipment> =>
         (await apiClient.post(`/shipping/orders/${orderId}/rates`, { expected_revision: revision }, { timeout: 80000 })).data,
     print: async (orderId: string, index: number) => apiClient.post(`/shipping/orders/${orderId}/labels/${index}/print`),

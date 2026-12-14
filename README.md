@@ -388,11 +388,13 @@ to see the **inFlow Ship tab preview**. Check each order's boxes and FedEx track
 numbers. A shared box appears under every order packed inside it. When inFlow
 provides serial numbers, match the displayed serial to the unit you pack.
 
-The current FedEx client only creates sandbox labels. The preview works on existing
-saved labels and never writes test tracking to inFlow. The [shipping guide](docs/fedex-shipping.md#inflow-ship-tab)
-covers the guarded production update and retry process. Deploying this code to
-either branch leaves live writes disabled. **Mark Shipped** remains a separate
-dock handoff.
+FedEx stays in sandbox. **Sync test orders to inFlow** is a real update to the
+connected inFlow account and can fulfill picked units. On TechHub dev, a signed-in
+admin can opt in when creating labels or confirm one saved shipment in history,
+including one already marked shipped. Verify every order is a test first.
+The default is preview only. Deployment never sends old shipments automatically.
+**Mark Shipped** records the TechHub handoff independently.
+See the [test sync and recovery guide](docs/fedex-shipping.md#inflow-ship-tab).
 
 ### Packing plans and shipment history
 
