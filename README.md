@@ -376,6 +376,19 @@ running alongside it. Downloads and reprints reuse
 saved labels. Creating labels does not record a real carrier handoff or mark an
 order Delivered. A lost/uncertain carrier response blocks automatic resubmission.
 
+### FedEx tracking on the inFlow Ship tab
+
+After labels are saved, open **Shipping → Shipment history → Open shipment / labels**
+to see the **inFlow Ship tab preview**. Check each order's boxes and FedEx tracking
+numbers. A shared box appears under every order packed inside it. When inFlow
+provides serial numbers, match the displayed serial to the unit you pack.
+
+The current FedEx client only creates sandbox labels. The preview works on existing
+saved labels and never writes test tracking to inFlow. The [shipping guide](docs/fedex-shipping.md#inflow-ship-tab)
+covers the guarded production update and retry process. Deploying this code to
+either branch leaves live writes disabled. **Mark Shipped** remains a separate
+dock handoff.
+
 ### Packing plans and shipment history
 
 Saving packing reserves its orders in a **packing plan**. On **Shipping → Ready

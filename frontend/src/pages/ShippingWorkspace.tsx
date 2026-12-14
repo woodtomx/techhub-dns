@@ -28,7 +28,10 @@ function PackingEditor({ data, orderId, refresh }: { data: Workspace; orderId: s
     const { isAdmin } = useAuth();
     const shipment = data.shipment;
     const [recipient, setRecipient] = useState<Recipient>(shipment?.draft.recipient ?? data.recipient);
-    const units = data.items.flatMap(item => Array.from({ length: item.quantity }, (_, index) => ({ ...item, unit: index + 1, key: `${item.order_id}:${item.product_id}:${index}` })));
+    const units = data.items.flatMap(item => Array.from({ length: item.quantity }, (_, index) => ({
+        ...item, unit: index + 1, serial: item.serial_numbers?.[index],
+        key: `${item.order_id}:${item.product_id}:${item.serial_numbers?.[index] ?? index}`,
+    })));
     const [boxes, setBoxes] = useState<BoxSettings[]>(() => {
         if (!shipment) return [emptyBox("box-1", "Box 1"), emptyBox("box-2", "Box 2")];
         const saved: BoxSettings[] = shipment.draft.boxes.map((box, index) => ({ ...box, key: `saved-${index}` }));
@@ -42,6 +45,10 @@ function PackingEditor({ data, orderId, refresh }: { data: Workspace; orderId: s
         const consumed: Record<string, number> = {};
         shipment?.draft.boxes.forEach((box, index) => box.items.forEach(item => {
             const itemKey = `${item.order_id ?? data.order_ids[0]}:${item.product_id}`;
+            if (item.serial_numbers?.length) {
+                for (const serial of item.serial_numbers) result[`${itemKey}:${serial}`] = `saved-${index}`;
+                return;
+            }
             const start = consumed[itemKey] ?? 0;
             for (let i = start; i < start + item.quantity; i++) result[`${itemKey}:${i}`] = `saved-${index}`;
             consumed[itemKey] = start + item.quantity;
@@ -76,10 +83,11 @@ function PackingEditor({ data, orderId, refresh }: { data: Workspace; orderId: s
         order_ids: data.order_ids, recipient, service_type: shipment?.draft.service_type ?? "FEDEX_GROUND",
         contact_id: selectedContact || null, manual_address_override: manualOverride,
         boxes: activeBoxes.map(box => {
-            const counts = new Map<string, { order_id: string; product_id: string; quantity: number }>();
+            const counts = new Map<string, ShippingBox["items"][number]>();
             units.filter(unit => assignments[unit.key] === box.key).forEach(unit => {
                 const key = JSON.stringify([unit.order_id, unit.product_id]);
-                const item = counts.get(key) ?? { order_id: unit.order_id, product_id: unit.product_id, quantity: 0 };
+                const item: ShippingBox["items"][number] = counts.get(key) ?? { order_id: unit.order_id, product_id: unit.product_id, quantity: 0 };
+                if (unit.serial) (item.serial_numbers ??= []).push(unit.serial);
                 item.quantity++; counts.set(key, item);
             });
             return { name: box.name, use_as_box: box.use_as_box, items: [...counts.values()] };
@@ -109,7 +117,16 @@ function PackingEditor({ data, orderId, refresh }: { data: Workspace; orderId: s
         onSuccess: () => { toast.success("Prices loaded; the cheapest eligible service is selected"); refresh(); },
         onError: (error: unknown) => toast.error(extractApiErrorMessage(error, "Could not retrieve FedEx prices")),
     });
-    const busy = save.isPending || create.isPending || rates.isPending;
+    const sync = useMutation({
+        mutationFn: () => shippingApi.retryInflow(orderId, shipment!.revision),
+        onSuccess: result => {
+            if (result.inflow_orders?.every(order => order.status === "synced")) toast.success("inFlow shipping confirmed");
+            else toast.error("Some inFlow orders still need review.");
+        },
+        onError: (error: unknown) => toast.error(extractApiErrorMessage(error, "Check the saved shipment before retrying inFlow.")),
+        onSettled: refresh,
+    });
+    const busy = save.isPending || create.isPending || rates.isPending || sync.isPending;
     const recipientAllowed = manualOverride ? isAdmin : !!selectedContact && !contactChanged;
     const quote = shipment?.draft.rate_quote;
     const selectedRate = quote?.options.find(option => option.service_type === shipment?.draft.service_type);
@@ -149,6 +166,21 @@ function PackingEditor({ data, orderId, refresh }: { data: Workspace; orderId: s
             <h2 className="text-lg font-semibold">Shipment: {shippingStatusLabel(shipment.status)}</h2>
             {shipment.status === "needs_review" && <p className="break-all text-xs text-muted-foreground">Give an admin this shipment reference: {shipment.id}</p>}
             {shipment.master_tracking_number && <p>Master tracking: <strong>{shipment.master_tracking_number}</strong></p>}
+            {!!shipment.inflow_orders?.length && <section aria-label="inFlow shipping" className="space-y-2 text-sm">
+                <h3 className="font-semibold">inFlow Ship tab{shipment.environment === "sandbox" ? " preview" : ""}</h3>
+                {shipment.environment === "sandbox" && <p>Sandbox preview only. No orders were updated in inFlow.</p>}
+                {shipment.inflow_orders.map(order => <div key={order.number} className="rounded-md border border-border p-3">
+                    <strong>{order.number}</strong> · FedEx · {order.boxes.length} {order.boxes.length === 1 ? "box" : "boxes"}
+                    {order.status !== "preview" && <span> · {{ synced: "Synced", pending: "Pending", blocked: "Review needed", failed: "Update unconfirmed" }[order.status]}</span>}
+                    {order.boxes.map(box => <div key={box.sequence} className="mt-1 flex flex-wrap justify-between gap-2">
+                        <span>{box.name} · {box.quantity} {box.quantity === 1 ? "unit" : "units"}</span>
+                        <span className="font-mono">{box.tracking}</span>
+                    </div>)}
+                    {order.error && <p role="alert" className="text-destructive">{order.error}</p>}
+                </div>)}
+                {shipment.environment === "production" && shipment.inflow_orders.some(o => ["pending", "failed"].includes(o.status)) &&
+                    <Button variant="outline" disabled={busy} onClick={() => sync.mutate()}>{sync.isPending ? "Checking inFlow…" : "Retry inFlow only"}</Button>}
+            </section>}
             {shipment.status === "creating" && <p className="text-sm">FedEx creation was started. The app will not submit it again. If it stays here after a server interruption, ask an admin to reconcile transaction {shipment.id} with FedEx.</p>}
             {shipment.status === "processing_response" && <Button disabled={busy} onClick={() => create.mutate(false)}>Finish processing saved FedEx response</Button>}
             {download.isError && <p role="alert" className="text-sm text-destructive">{extractApiErrorMessage(download.error, "Label download failed")}</p>}
@@ -166,7 +198,8 @@ function PackingEditor({ data, orderId, refresh }: { data: Workspace; orderId: s
                     <Link to="/shipping/products" className="text-sm underline">Product weights</Link></div>
                 {missingWeights && <p role="alert" className="text-sm text-amber-600">Some products need saved weights before shipment creation.</p>}
                 <div className="overflow-x-auto"><table className="w-full text-left text-sm"><thead><tr><th className="p-2">Product / unit</th><th className="p-2">Weight (lb)</th><th className="p-2">Package</th></tr></thead><tbody>
-                    {units.map(unit => <tr key={unit.key} className="border-t border-border"><td className="p-2"><span className="block text-xs text-muted-foreground">{unit.order_number}</span>{unit.name} <span className="text-muted-foreground">({unit.unit} of {unit.quantity})</span></td><td className="p-2">{unit.weight_lb ?? "Missing"}</td>
+                    {units.map(unit => <tr key={unit.key} className="border-t border-border"><td className="p-2"><span className="block text-xs text-muted-foreground">{unit.order_number}</span>{unit.name} <span className="text-muted-foreground">({unit.unit} of {unit.quantity})</span>
+                        {unit.serial && <span className="block font-mono text-xs">Serial {unit.serial}</span>}</td><td className="p-2">{unit.weight_lb ?? "Missing"}</td>
                         <td className="p-2"><select aria-label={`Package for ${unit.order_number} ${unit.name} unit ${unit.unit}`} className="rounded-md border border-input bg-background p-2" value={assignments[unit.key] ?? ""} onChange={e => assign(unit.key, e.target.value)}>
                             <option value="">Choose package…</option>{boxes.filter(box => !box.use_as_box || box.key === assignments[unit.key]).map(box => <option key={box.key} value={box.key}>{box.use_as_box ? "Use as box — " : ""}{box.name}</option>)}<option value="new">New numbered box ({nextBoxName(boxes)})</option><option value="own">Use as box (one product unit)</option>
                         </select></td></tr>)}

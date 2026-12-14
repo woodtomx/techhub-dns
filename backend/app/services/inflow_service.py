@@ -1583,6 +1583,13 @@ class InflowService:
                 return data[0] if data else None
             return data
 
+    def put_shipping_lines_sync(self, payload: Dict[str, Any]) -> None:
+        """One version-checked update. The caller verifies the lines by reading them back."""
+        url = f"{self.base_url}/{self.company_id}/sales-orders"
+        with httpx.Client(timeout=10) as client:
+            response = client.put(url, json=payload, headers=self.headers)
+            response.raise_for_status()
+
     def update_order_remarks_sync(
         self, sales_order_id: str, order_remarks: str
     ) -> Dict[str, Any]:

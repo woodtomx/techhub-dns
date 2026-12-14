@@ -32,6 +32,7 @@ class PackedItem(ShippingSchema):
     order_id: str | None = Field(default=None, max_length=36)
     product_id: str = Field(min_length=1, max_length=255)
     quantity: int = Field(strict=True, gt=0, le=10000)
+    serial_numbers: list[str] | None = Field(default=None, max_length=10000)
 
 
 class ShipmentBox(ShippingSchema):

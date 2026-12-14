@@ -1,6 +1,7 @@
 """Packing validation, durable shipment creation, and label queue orchestration."""
 
 import base64
+import logging
 from collections import Counter
 from datetime import datetime, timedelta
 from decimal import Decimal, ROUND_UP
@@ -19,6 +20,7 @@ from app.models.shipment_order import ShipmentOrder
 from app.models.shipping_contact import ShippingContact
 from app.schemas.shipment import PackingDraft, ProductWeightUpdate, ShipmentRecipient
 from app.services.audit_service import AuditService
+from app.services.fedex_inflow import prepare_sync, sync_created
 from app.services.fedex_service import FedExRejected, FedExService, shipping_date
 from app.services.inflow_categories import excluded_from_shipping_catalog
 from app.services.inflow_service import InflowService
@@ -27,6 +29,8 @@ from app.services.shipping_product_identity import plain_label, product_identity
 from app.utils.exceptions import ConflictError, ExternalServiceError, NotFoundError, ValidationError
 from app.utils.pdf_helpers import filter_picklines
 from app.utils.timezone import to_utc_iso_z
+
+logger = logging.getLogger(__name__)
 
 def shipping_items(order: Order, products: dict | None = None) -> list[dict]:
     """Use only this leg's unshipped physical picks, never the full parent order."""
@@ -56,6 +60,9 @@ def shipping_items(order: Order, products: dict | None = None) -> list[dict]:
             "quantity": 0,
         })
         item["quantity"] += int(quantity)
+        serials = (pick.get("quantity") or {}).get("serialNumbers") or []
+        if serials:
+            item.setdefault("serial_numbers", []).extend(serials)
     return list(items.values())
 
 
@@ -185,6 +192,10 @@ class ShipmentService:
         if not shipment:
             return None
         draft = dict(shipment.draft)
+        sync = draft.pop("inflow_sync", None)
+        if shipment.environment == "sandbox" and shipment.status == "created" and db is not None:
+            # Existing sandbox labels can preview the mapping without being recreated.
+            sync = prepare_sync(db, shipment)
         if (draft.get("rate_quote") or {}).get("policy") != "cheapest_only":
             draft.pop("rate_quote", None)
         jobs = db.query(PrintJob).filter(PrintJob.file_path.like(f"fedex://{shipment.id}/%" )).all() if db is not None else []
@@ -192,6 +203,8 @@ class ShipmentService:
             "id": shipment.id, "status": shipment.status, "revision": shipment.revision,
             "order_ids": ([row.order_id for row in db.query(ShipmentOrder).filter_by(shipment_id=shipment.id).all()] if db is not None else shipment.draft.get("order_ids")) or [shipment.order_id],
             "environment": shipment.environment, "draft": draft,
+            "inflow_orders": [{key: value for key, value in row.items() if key != "sales_id"}
+                              for row in (sync or {}).get("orders", {}).values()],
             "master_tracking_number": shipment.master_tracking_number,
             "packages": [
                 {**{k: v for k, v in package.items() if k != "encoded_label"}, "index": i,
@@ -342,6 +355,7 @@ class ShipmentService:
         if not available:
             raise ValidationError("No unshipped physical items are available on this order part")
         assigned = Counter()
+        packed_serials = {}
         weights = {p.product_id: p.weight_lb for p in self.db.query(ShippingProduct).filter(ShippingProduct.product_id.in_({key[1] for key in available})).all()}
         boxes = []
         for box in draft.boxes:
@@ -353,6 +367,10 @@ class ShipmentService:
                 key = (item_order_id, item.product_id)
                 if key not in available:
                     raise ValidationError("A box contains an item that is not on this order part")
+                if item.serial_numbers:
+                    if len(item.serial_numbers) != item.quantity:
+                        raise ValidationError("Assign one picked serial number to each serialized unit")
+                    packed_serials.setdefault(key, []).extend(item.serial_numbers)
                 weight = weights.get(item.product_id)
                 if weight is None or weight <= 0:
                     raise ValidationError(f"Save a product weight for {available[key]['name']} before packing")
@@ -361,9 +379,19 @@ class ShipmentService:
             shipping_weight = total.quantize(Decimal("0.001"), rounding=ROUND_UP)
             if shipping_weight <= 0 or shipping_weight > 150:
                 raise ValidationError(f"{box.name}: FedEx packages must weigh more than 0 and at most 150 lb")
-            boxes.append({**box.model_dump(), "product_weight_lb": float(total), "shipping_weight_lb": float(shipping_weight)})
+            computed = box.model_dump()
+            for entry in computed["items"]:
+                if entry["serial_numbers"] is None:
+                    del entry["serial_numbers"]  # Retain the shape of previously reviewed boxes.
+            boxes.append({**computed, "product_weight_lb": float(total), "shipping_weight_lb": float(shipping_weight)})
         if assigned != Counter({key: item["quantity"] for key, item in available.items()}):
             raise ValidationError("Assign every unshipped item exactly once; box quantities must match this order part")
+        for key, item in available.items():
+            expected = item.get("serial_numbers", [])
+            actual = packed_serials.get(key, [])
+            if (Counter(expected) != Counter(actual) or len(set(actual)) != len(actual)
+                    or (expected and len(expected) != item["quantity"])):
+                raise ValidationError("Picked serial numbers changed. Refresh and review the units in each box.")
         return boxes
 
     @staticmethod
@@ -578,6 +606,8 @@ class ShipmentService:
             return shipment
         shipment.master_tracking_number, shipment.packages = tracking, packages
         shipment.status, shipment.last_error = "created", None
+        if shipment.environment == "production":
+            shipment.draft = {**shipment.draft, "inflow_sync": prepare_sync(self.db, shipment)}
         self.db.flush()
         for index in range(len(packages)):
             self.queue_label(shipment, index, actor, automatic=True)
@@ -586,7 +616,24 @@ class ShipmentService:
                 audit_metadata={"shipment_id": shipment.id, "tracking": tracking, "environment": shipment.environment,
                                 "order_ids": shipment.draft.get("order_ids") or [shipment.order_id]})
         self.db.commit()
+        if shipment.environment == "production" and self.carrier.environment == "production":
+            # Label creation and the print queue are already durable. A failed inFlow
+            # update must never lead the client to purchase another shipment.
+            try:
+                return sync_created(self.db, shipment, actor, carrier_environment=self.carrier.environment)
+            except Exception as exc:
+                self.db.rollback()
+                self.db.refresh(shipment)
+                logger.warning("Labels saved. Check inFlow status for shipment %s (%s)",
+                               shipment.id, type(exc).__name__)
         return shipment
+
+    def retry_inflow(self, order_id: str, revision: int, actor: str) -> Shipment:
+        self.order(order_id)
+        shipment = self.get(order_id)
+        if not shipment or shipment.revision != revision:
+            raise ConflictError("Shipment changed. Refresh before retrying inFlow.")
+        return sync_created(self.db, shipment, actor, carrier_environment=self.carrier.environment)
 
     def queue_label(self, shipment: Shipment, index: int, actor: str, *, automatic=False) -> PrintJob:
         if shipment.status != "created" or index < 0 or index >= len(shipment.packages or []):

@@ -83,6 +83,43 @@ fields, move it to the dock, fulfill Inflow, notify a customer, or book a pickup
 The existing manual carrier-handoff action remains available for normal operations.
 The sandbox request specifies an existing scheduled pickup; it does not create one.
 
+## inFlow Ship tab
+
+1. When packing a serialized product, check its serial number against the physical
+   unit before picking a box. Recheck any older packing plan that predates serial
+   assignments. If a serial changed, refresh, reassign the units and save again.
+2. Once FedEx labels are saved, check **inFlow Ship tab preview**. To review existing
+   labels, open **Shipping → Shipment history → Open shipment / labels**. No new
+   label, reprint or carrier handoff is required to see the preview.
+3. For example, if Box 1 contains orders A and B and Box 2 contains only A,
+   A shows both tracking numbers. B shows only the Box 1 number. An item sent
+   using **Use as box** gets its own container and tracking number.
+
+### Production integration and recovery
+
+The current FedEx client is fixed to sandbox. Both the trusted carrier client
+and the stored shipment must indicate production for a write, including a retry.
+Switching branches or editing the browser request cannot activate live shipping.
+The preview shows saved package assignments. It does not test inFlow permissions
+or check live picks. Validate the following with an isolated company and an
+approved production carrier integration before rollout.
+
+- The backend commits the labels and print jobs first. It then reads each affected
+  inFlow sales order, verifies the available picks, and appends pack and ship lines
+  using the current order timestamp. It sets the carrier to **FedEx**, the ship date
+  to the label creation date and the container to `FEDEX-<piece tracking number>`.
+  Normal TechHub delivery, pickup and **Mark Shipped** remain separate.
+- Each sales order gets only its own quantities and serials. Existing pack and ship
+  lines stay in place. Multiple partial legs for one sales order share one update.
+  The local single tracking field holds the first applicable number. The shipment
+  keeps all the per-box numbers.
+- **Synced** requires a matching readback. For an unconfirmed update, check the
+  order's picks and existing containers in inFlow. Choose **Retry inFlow only**
+  to recheck unfinished orders using the saved assignments. This skips confirmed
+  orders, checks for a previously accepted write and leaves labels and printing
+  alone. Conflicting records require review. If the saved package assignments or
+  order link are ambiguous, stop and reconcile with an admin.
+
 ## Product names, SKUs, and saved weights
 
 Only the most recent complete inFlow catalog refresh determines the products,

@@ -30,7 +30,7 @@ export interface ShippingContact {
 export interface ShippingBox {
     name: string;
     use_as_box: boolean;
-    items: Array<{ order_id?: string; product_id: string; quantity: number }>;
+    items: Array<{ order_id?: string; product_id: string; quantity: number; serial_numbers?: string[] | null }>;
 }
 
 export interface PackingPlan {
@@ -52,6 +52,12 @@ export interface RateOption {
 }
 
 export interface Shipment {
+    inflow_orders?: Array<{
+        number: string;
+        status: "preview" | "pending" | "synced" | "failed" | "blocked";
+        error?: string | null;
+        boxes: Array<{ sequence: number; name: string; container: string; tracking: string; quantity: number }>;
+    }>;
     order_ids: string[];
     id: string;
     status: "draft" | "creating" | "processing_response" | "created" | "rejected" | "needs_review";
@@ -121,7 +127,7 @@ export interface ShippingWorkspace {
     order_status: string;
     shipping_workflow_status: string | null;
     eligible: boolean;
-    items: Array<ShippingProduct & { order_id: string; order_number: string; quantity: number }>;
+    items: Array<ShippingProduct & { order_id: string; order_number: string; quantity: number; serial_numbers?: string[] }>;
     shipment: Shipment | null;
     recipient: Recipient;
     config: { configured: boolean; environment: string; missing: string[] };
@@ -147,6 +153,8 @@ export interface WeightPreview {
 const weightUpload = { headers: { "Content-Type": "multipart/form-data" }, timeout: 120000 };
 
 export const shippingApi = {
+    retryInflow: async (orderId: string, revision: number): Promise<Shipment> =>
+        (await apiClient.post(`/shipping/orders/${orderId}/inflow-sync`, { expected_revision: revision }, { timeout: 100000 })).data,
     addressBook: async (search = ""): Promise<ShippingContact[]> => (await apiClient.get<{ contacts: ShippingContact[] }>("/shipping/contacts", { params: { search } })).data.contacts,
     products: async (): Promise<ShippingProduct[]> => (await apiClient.get<{ products: ShippingProduct[] }>("/shipping/products")).data.products,
     saveProduct: async (product: ShippingProduct) => apiClient.put(`/shipping/products/${encodeURIComponent(product.product_id)}`, {

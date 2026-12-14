@@ -10,7 +10,7 @@ import ShippingWorkspace from "./ShippingWorkspace";
 
 const auth = vi.hoisted(() => ({ isAdmin: false }));
 vi.mock("../contexts/AuthContext", () => ({ useAuth: () => auth }));
-vi.mock("../api/shipping", () => ({ shippingApi: { workspace: vi.fn(), contacts: vi.fn(), save: vi.fn(), releasePacking: vi.fn(), download: vi.fn() } }));
+vi.mock("../api/shipping", () => ({ shippingApi: { workspace: vi.fn(), contacts: vi.fn(), save: vi.fn(), releasePacking: vi.fn(), download: vi.fn(), retryInflow: vi.fn() } }));
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn(), info: vi.fn() } }));
 
 const destination: Recipient = { name: "Saved Galveston Receiver", company: "Example Office", phone: "4095550100",
@@ -181,6 +181,47 @@ function savedWorkspace(status: NonNullable<Workspace["shipment"]>["status"] = "
             boxes: [{ name: "Box 1", use_as_box: false, items: [{ order_id: "order-1", product_id: "laptop", quantity: 1 }] }] },
         master_tracking_number: null, packages: [], last_error: null } };
 }
+
+it("preserves the picked serial when a unit is put into a different box", async () => {
+    vi.mocked(shippingApi.workspace).mockResolvedValue({ ...workspace, items: [
+        { ...workspace.items[0], quantity: 2, serial_numbers: ["ABC", "DEF"] },
+    ] });
+    const user = openWorkspace();
+    await user.selectOptions(await picker(), contact.id);
+    expect(screen.getByText("Serial ABC")).toBeInTheDocument();
+    await user.selectOptions(screen.getByLabelText("Package for TH-EXAMPLE Laptop unit 1"), "box-2");
+    await user.selectOptions(screen.getByLabelText("Package for TH-EXAMPLE Laptop unit 2"), "box-1");
+    await user.click(screen.getByRole("button", { name: "Save packing & review totals" }));
+    await waitFor(() => expect(shippingApi.save).toHaveBeenCalled());
+    expect(vi.mocked(shippingApi.save).mock.calls[0][1].boxes.map(box => box.items[0].serial_numbers)).toEqual([["DEF"], ["ABC"]]);
+});
+
+it("shows the Ship tab preview for each sandbox box without a write button", async () => {
+    const saved = savedWorkspace("created");
+    saved.shipment!.inflow_orders = [{ number: "TH-EXAMPLE", status: "preview", boxes: [
+        { sequence: 1, name: "Box 1", container: "FEDEX-111", tracking: "111", quantity: 2 },
+        { sequence: 2, name: "Box 2", container: "FEDEX-222", tracking: "222", quantity: 1 },
+    ] }];
+    vi.mocked(shippingApi.workspace).mockResolvedValue(saved);
+    openWorkspace();
+    const preview = within(await screen.findByRole("region", { name: "inFlow shipping" }));
+    expect(preview.getByText(/No orders were updated/)).toBeInTheDocument();
+    expect(preview.getByText("111")).toBeInTheDocument();
+    expect(preview.getByText("222")).toBeInTheDocument();
+    expect(preview.queryByRole("button")).toBeNull();
+});
+
+it("retries only inFlow when FedEx has already created the labels", async () => {
+    const saved = savedWorkspace("created");
+    saved.shipment!.environment = "production";
+    saved.shipment!.inflow_orders = [{ number: "TH-EXAMPLE", status: "failed", boxes: [], error: "Check picks" }];
+    vi.mocked(shippingApi.workspace).mockResolvedValue(saved);
+    vi.mocked(shippingApi.retryInflow).mockResolvedValue(saved.shipment!);
+    const user = openWorkspace();
+    await user.click(await screen.findByRole("button", { name: "Retry inFlow only" }));
+    expect(shippingApi.retryInflow).toHaveBeenCalledWith("order-1", 7);
+    expect(shippingApi.save).not.toHaveBeenCalled();
+});
 
 it("moves saved-plan clearing to the order-selection screen", async () => {
     vi.mocked(shippingApi.workspace).mockResolvedValue(savedWorkspace());

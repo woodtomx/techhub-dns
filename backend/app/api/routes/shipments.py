@@ -151,6 +151,15 @@ def create_shipment(order_id):
         return jsonify(service.serialize(service.create(order_id, payload.expected_revision, actor(), confirm_high_shipping_cost=payload.confirm_high_shipping_cost), db))
 
 
+@bp.post("/orders/<order_id>/inflow-sync")
+@require_auth
+def retry_inflow(order_id):
+    payload = parse(ShipmentCreate)
+    with get_db() as db:
+        service = ShipmentService(db, is_admin=is_current_user_admin())
+        return jsonify(service.serialize(service.retry_inflow(order_id, payload.expected_revision, actor()), db))
+
+
 @bp.post("/orders/<order_id>/rates")
 @require_auth
 def quote_rates(order_id):
