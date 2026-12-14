@@ -109,7 +109,11 @@ export default function WeightImport({ onSaved, onRefresh, refreshing, hasCatalo
                                 }} /></td>}
                             <td className="p-3 font-medium">{r.sku || "—"}<div className="text-xs text-muted-foreground">Row {r.row}</div></td>
                             <td className="p-3">{r.inflow_name || "—"}</td><td className="p-3">{r.name || "—"}</td>
-                            <td className="p-3">{r.weight_lb ?? "—"}</td>
+                            <td className="p-3">{r.weight_lb ?? "—"}
+                                {r.parent_sku != null && <div className="text-xs text-muted-foreground">
+                                    From {r.parent_sku || "parent product"}
+                                </div>}
+                            </td>
                             {filter === "kept" && <td className="p-3">{r.saved_lb}</td>}
                             {filter !== "ready" && <td className="p-3">{r.reason}</td>}
                         </tr>)}</tbody>

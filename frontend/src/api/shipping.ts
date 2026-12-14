@@ -134,6 +134,7 @@ export interface WeightPreview {
     rows: Array<{
         row: number;
         sku: string;
+        parent_sku?: string | null;
         name: string;
         inflow_name: string | null;
         weight_lb: number | null;

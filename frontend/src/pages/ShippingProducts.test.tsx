@@ -16,7 +16,7 @@ const file = new File(["SKU,Weight\nA,1"], "products.csv", { type: "text/csv" })
 const item = { row: 2, sku: "A", name: "Wire", inflow_name: "Cable", weight_lb: 1, saved_lb: null,
     reason: "Unique SKU match", status: "ready" } as const;
 const data: WeightPreview = { preview_id: "preview", images: 1, ignored: 104, rows: [
-    item, { ...item, row: 3, sku: "B" },
+    item, { ...item, row: 3, sku: "B", parent_sku: "BASE" },
     { ...item, row: 4, sku: "C", status: "kept", saved_lb: 7, reason: "Different saved weight kept" },
     { ...item, row: 5, sku: "D", status: "review", reason: "Duplicate SKU in CSV" },
 ] };
@@ -43,6 +43,7 @@ it("offers only missing weights and rechecks the same file after saving", async 
     openPage();
     upload();
     fireEvent.click(await screen.findByLabelText("Select all missing weights"));
+    expect(screen.getByText("From BASE")).toBeInTheDocument();
     expect(screen.getByText("Save 0 missing weights")).toBeDisabled();
     fireEvent.click(screen.getByLabelText("Include B"));
     fireEvent.click(screen.getByText("Already saved (1)"));

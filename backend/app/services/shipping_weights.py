@@ -38,6 +38,7 @@ def parse_weights(content):
         weight_column = columns.pop()
         rows = []
         images = 0
+        parent = None
         for number, values in enumerate(reader, 2):
             if number > 50001:
                 raise ValidationError("Use at most 50,000 CSV records.")
@@ -55,23 +56,36 @@ def parse_weights(content):
             sku = record["sku"].strip()
             name = record.get("name", "").strip()
             value = record[weight_column].strip()
+            # BigCommerce groups variants beneath their Product. IDs and SKU
+            # prefixes are not reliable family links. Image rows are transparent.
+            if kind == "product":
+                parent = record
+            elif kind != "variant":
+                parent = None
+            inherited = kind == "variant" and parent is not None
+            if inherited:
+                value = parent[weight_column].strip()
+                name = name or parent.get("name", "").strip()
             reason = ""
             weight = None
             if kind not in {"product", "variant"}:
                 reason = "Unsupported row type"
-            elif record.get("type", "").strip().lower() not in {"", "physical"}:
+            elif kind == "variant" and not inherited:
+                reason = "Variant has no parent product"
+            elif any(source.get("type", "").strip().lower() not in {"", "physical"}
+                     for source in (record, parent or {})):
                 reason = "Nonphysical product"
             elif not sku or len(sku) > 255:
                 reason = "Missing or invalid SKU"
-            elif not value and kind == "variant":
-                reason = "Variant has no weight"
             elif not re.fullmatch(r"(?:[0-9]{1,6}(?:\.[0-9]{1,9})?|\.[0-9]{1,9})", value) or not 0 < Decimal(value) <= 150:
-                reason = "Needs a weight above 0 and at most 150 lb"
-            elif re.search(r"\b(test|template)\b", name, re.I):
+                reason = "Parent needs a valid weight" if inherited else "Needs a weight above 0 and at most 150 lb"
+            elif any(re.search(r"\b(test|template)\b", source.get("name", ""), re.I)
+                     for source in (record, parent or {})):
                 reason = "Test or template product"
             else:
                 weight = float(Decimal(value).quantize(Decimal("0.001"), rounding=ROUND_UP))
             rows.append({"row": number, "sku": sku[:255], "name": name[:500],
+                         "parent_sku": parent["sku"].strip()[:255] if inherited else None,
                          "weight_lb": weight, "reason": reason})
     except (UnicodeDecodeError, csv.Error) as exc:
         raise ValidationError("Save the export as a UTF-8 CSV with quoted fields and try again.") from exc
@@ -152,7 +166,7 @@ def weight_import(db, content, actor, *, preview_id=None, selected=None):
         product.updated_at, product.updated_by = now, actor
         audit.log_action("shipping_product", product_id, "weight_updated", actor,
                          new_value={"weight_lb": row["weight_lb"]},
-                         audit_metadata={"source": "csv", "sku": source["sku"]})
+                         audit_metadata={"source": "csv", "sku": source["sku"], "parent_sku": row["parent_sku"]})
     try:
         db.commit()
     except IntegrityError as exc:

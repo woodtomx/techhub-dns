@@ -198,8 +198,10 @@ The list excludes inFlow **Internal** and **Testing** inventory. Refresh once
 after deploying the filter to hide existing entries and keep their saved
 weights. Other active physical products without SKUs remain available for
 manual entry. Historical orders and BigCommerce exports cannot add products.
-A full CSV can fill missing weights for unique eligible SKUs. Repeat uploads
-preserve saved weights, including manual corrections.
+A full CSV can fill missing weights for unique eligible SKUs. In the original
+BigCommerce export, each variant uses its parent product's unit weight and
+matches its own inFlow SKU. Keep the original row order. Repeat uploads preserve
+saved weights, including manual corrections.
 
 - Work Area, Dock, and Shipped states; the queue provides a direct Mark Shipped action from Work Area or Dock
 - The API supports carrier and tracking fields, but the current Shipment Queue does not collect them

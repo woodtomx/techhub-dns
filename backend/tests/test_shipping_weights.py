@@ -151,13 +151,51 @@ def test_retired_after_preview_cannot_be_written_or_recreated(server):
         assert db.get(ShippingProduct, "one").weight_lb is None
 
 
-def test_variant_has_to_supply_its_own_unit_weight_and_sku():
+def test_variant_keeps_its_sku_and_shares_the_parent_unit_weight():
     data = (b"Item,SKU,Weight,Name,Type\nProduct,A,1,Laptop,physical\nVariant,A-1,,Small,\n"
             b"Variant,A-2,.2531,Large,\nProduct,D,1,Key,digital\nProduct,T,2,Laptop Template,\n"
             b"Product,,3,Cable,\nProduct,X,0,X,\nProduct,Y,NaN,Y,\nProduct,Z,151,Z,\n")
     rows, _ = parse_weights(data)
-    assert [r["weight_lb"] for r in rows if not r["reason"]] == [1, 0.254]
-    assert rows[1]["reason"] == "Variant has no weight"
+    assert [r["weight_lb"] for r in rows if not r["reason"]] == [1, 1, 1]
+    assert rows[1]["sku"] == "A-1" and rows[1]["parent_sku"] == "A"
+    assert rows[2]["name"] == "Large"
+
+
+def test_variant_families_use_original_groups_and_skip_ineligible_parents():
+    data = (b"Item,SKU,Weight,Name,Type\nVariant,orphan,,, \n"
+            b"Product,base,1.2341,Drive,physical\nImage,,,,\nVariant,one,,,\n"
+            b"Product,b,0,Software,physical\nVariant,two,,,\n"
+            b"Product,d,5,Download,digital\nVariant,three,,,\n"
+            b"Product,t,1,Test product,physical\nVariant,four,,Normal,\n"
+            b"Product,new,2,Cable,physical\nVariant,five,,,\nVariant,,,,\n")
+    rows, images = parse_weights(data)
+    assert images == 1
+    assert [(r["sku"], r["name"], r["weight_lb"]) for r in rows if not r["reason"]] == [
+        ("base", "Drive", 1.235), ("one", "Drive", 1.235), ("new", "Cable", 2), ("five", "Cable", 2)]
+    assert rows[0]["reason"] == "Variant has no parent product"
+    assert rows[-1]["reason"] == "Missing or invalid SKU"
+
+
+def test_import_variants_without_catalog_parent_preserves_saved_and_ignores_retired(server):
+    client, factory = server
+    data = (b"Item,SKU,Weight,Name\nProduct,BASE,.50,Portable SSD\nVariant,001-A,,\n"
+            b"Variant,B,,\nVariant,RETIRED,,\nVariant,C,,\n")
+    with factory() as db:
+        db.add(ShippingProduct(product_id="third", sku="C", name="4TB", inflow_active=True))
+        db.add(ShippingProduct(product_id="old", sku="RETIRED", name="Old"))
+        db.commit()
+    report = preview(client, data)
+    assert report["ignored"] == 2
+    assert [(r["sku"], r["status"], r["weight_lb"]) for r in report["rows"]] == [
+        ("001-A", "ready", .5), ("B", "kept", .5), ("C", "ready", .5)]
+    assert apply(client, report, [3, 6], data).json == {"imported": 2}
+    assert all(row["status"] == "kept" for row in preview(client, data)["rows"])
+    with factory() as db:
+        assert db.get(ShippingProduct, "one").weight_lb == Decimal(".5")
+        assert db.get(ShippingProduct, "third").weight_lb == Decimal(".5")
+        assert db.get(ShippingProduct, "other").weight_lb == 9
+        assert db.get(ShippingProduct, "old").weight_lb is None
+        assert db.query(ShippingProduct).filter_by(sku="BASE").first() is None
 
 
 @pytest.mark.parametrize("data", [b"", b"SKU,Weight,Weight\nA,1,2", b"SKU,kg\nA,1", b"SKU,Weight\nA",

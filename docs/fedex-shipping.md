@@ -127,7 +127,15 @@ and refresh. Internal product IDs never serve as substitute SKUs.
 
 Matching ignores surrounding whitespace and letter case. It preserves punctuation
 and leading zeros. Storefront IDs and product names never determine the match.
-Images are ignored. Variants need their own SKU and weight. Nonphysical products,
+Images are ignored. In the full BigCommerce export, keep the original row order.
+Each **Variant** row uses the weight of the preceding **Product** in its group,
+even if the variant row lists a different weight. The preview shows the parent
+SKU under **CSV lb**. A variant matches its own active inFlow SKU, so the parent
+can be absent from inFlow. Two variants weighing 0.50 lb each add 1 lb when
+packed together. Saved weights always win. After deploying this update, import
+the original export again to fill missing variant weights.
+
+A variant needs a valid physical parent with a positive weight. Nonphysical products,
 test or template names, duplicate or unmatched SKUs, and invalid weights are
 excluded. Use positive weights up to 150 lb. Values round up to 0.001 lb.
 Upload limits are 8 MiB, 50,000 records and 5,000 product or variant rows.
