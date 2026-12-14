@@ -56,6 +56,23 @@ export interface SystemStatusResponse {
     fedex?: SystemFeatureStatus;
 }
 
+export interface LabelPrinterStatus {
+    paired: boolean;
+    online: boolean;
+    last_seen: string | null;
+    pc: string | null;
+    printer: string | null;
+    pending: number;
+    pairing_id: string | null;
+    expires_at: string | null;
+}
+
+export interface PrinterPairingCode {
+    pairing_id: string;
+    code: string;
+    expires_at: string;
+}
+
 export interface PrintJobRecord {
     id: string;
     order_id: string;
@@ -109,6 +126,18 @@ export interface CanopyOrdersBypassUploadResult {
 }
 
 export const settingsApi = {
+    async getLabelPrinter(): Promise<LabelPrinterStatus> {
+        return (await apiClient.get("/system/label-printer")).data;
+    },
+
+    async issuePrinterCode(): Promise<PrinterPairingCode> {
+        return (await apiClient.post("/system/label-printer/code", {})).data;
+    },
+
+    async disconnectPrinter(pairingId: string): Promise<void> {
+        await apiClient.post("/system/label-printer/disconnect", { pairing_id: pairingId });
+    },
+
     /**
      * Get all system settings.
      */

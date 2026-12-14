@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { ReactElement } from "react";
 import { MemoryRouter } from "react-router-dom";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { inflowApi } from "../api/inflow";
 import { ordersApi } from "../api/orders";
@@ -37,6 +37,9 @@ vi.mock("../api/settings", () => ({
         getSyncHealth: vi.fn(),
         getSystemStatus: vi.fn(),
         getPrintJobs: vi.fn(),
+        getLabelPrinter: vi.fn(),
+        issuePrinterCode: vi.fn(),
+        disconnectPrinter: vi.fn(),
         testEmail: vi.fn(),
         testTeamsRecipient: vi.fn(),
         testInflow: vi.fn(),
@@ -87,6 +90,7 @@ function renderWithProviders(ui: ReactElement) {
 }
 
 describe("Settings", () => {
+    afterEach(() => vi.unstubAllGlobals());
     beforeEach(() => {
         vi.clearAllMocks();
 
@@ -241,12 +245,52 @@ describe("Settings", () => {
         expect(within(key.parentElement!).getByText("Missing")).toBeInTheDocument();
     });
 
+    it("pairs a dev printer, hides the used code and shows the checking PC", async () => {
+        vi.stubGlobal("location", new URL("https://dev-techhub.pythonanywhere.com/settings"));
+        const initial = {
+            paired: false, online: false, pc: null, printer: null, last_seen: null,
+            pending: 2, expires_at: null, pairing_id: null,
+        };
+        const code = { pairing_id: "id-1", code: "ABCD-ABCD-ABCD-ABCD-ABCD", expires_at: new Date(Date.now() + 600000).toISOString() };
+        mockedSettingsApi.getLabelPrinter.mockResolvedValueOnce(initial).mockResolvedValue({
+            ...initial, pairing_id: code.pairing_id, expires_at: code.expires_at,
+        });
+        mockedSettingsApi.issuePrinterCode.mockResolvedValue(code);
+        renderWithProviders(<Settings />);
+        expect(await screen.findByText("2 labels waiting")).toBeInTheDocument();
+        expect(screen.getByRole("link", { name: "Download Windows agent" })).toHaveAttribute("href", "/api/system/label-printer/download");
+        fireEvent.click(screen.getByText("Generate pairing code"));
+        expect(await screen.findByText(code.code)).toBeInTheDocument();
+        mockedSettingsApi.getLabelPrinter.mockResolvedValue({
+            ...initial, paired: true, online: true, pairing_id: code.pairing_id, pc: "TEST-PC", printer: "Brother test",
+        });
+        fireEvent.click(screen.getByLabelText("Refresh label printer"));
+        expect(await screen.findByText("Agent online")).toBeInTheDocument();
+        expect(screen.queryByText(code.code)).not.toBeInTheDocument();
+        expect(screen.getByText("TEST-PC")).toBeInTheDocument();
+        vi.stubGlobal("confirm", vi.fn(() => true));
+        mockedSettingsApi.getLabelPrinter.mockResolvedValue(initial);
+        fireEvent.click(screen.getByText("Disconnect PC"));
+        expect(await screen.findByText("No PC paired")).toBeInTheDocument();
+        expect(mockedSettingsApi.disconnectPrinter).toHaveBeenCalledWith(code.pairing_id);
+    });
+
+    it("does not show dev pairing on production", async () => {
+        vi.stubGlobal("location", new URL("https://techhub.pythonanywhere.com/settings"));
+        renderWithProviders(<Settings />);
+        await screen.findByRole("heading", { name: "Settings" });
+        expect(mockedSettingsApi.getLabelPrinter).not.toHaveBeenCalled();
+    });
+
     it("does not request or display system credential diagnostics for non-admin users", async () => {
+        vi.stubGlobal("location", new URL("https://dev-techhub.pythonanywhere.com/settings"));
         mockedUseAuth.mockReturnValue({ ...mockedUseAuth(), isAdmin: false });
         mockedSettingsApi.getSystemStatus.mockResolvedValue(fedexStatusFixture);
         renderWithProviders(<Settings />);
         await screen.findByRole("heading", { name: "Settings" });
         expect(mockedSettingsApi.getSystemStatus).not.toHaveBeenCalled();
+        expect(mockedSettingsApi.getLabelPrinter).not.toHaveBeenCalled();
+        expect(screen.queryByText("FedEx label printer")).not.toBeInTheDocument();
         expect(screen.queryByText("FedEx Sandbox")).not.toBeInTheDocument();
         expect(screen.queryByText("Sandbox API key")).not.toBeInTheDocument();
         expect(screen.queryByText("System status")).not.toBeInTheDocument();

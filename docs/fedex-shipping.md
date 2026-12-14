@@ -235,51 +235,42 @@ cd /home/techhub/techhub-dns-dev/backend
 .venv/bin/python -m pip install -r requirements.txt
 ```
 
-Use the virtualenv actually configured for the dev app if it differs. The existing
-deploy script installs frontend dependencies but does not install backend
-requirements. The new `PyMuPDF==1.26.7` dependency is server-side; the Windows agent
-requires no new package or code change. Missing installation produces an actionable
-label-preparation error, without preventing app startup or original PDF download.
-
-The backend queues one `shipping_label` job per package. The workstation agent
-polls for pending jobs (every 15 seconds by default) and also supports existing
-`print_job_available` wake-ups. Label printing works through polling without a
-websocket notification. It claims jobs through its authenticated API, downloads
-the prepared PDF and sends it through
-SumatraPDF to `LABEL_PRINTER_NAME` with `noscale`. It then acknowledges completion
-or reports failure. Picklists continue to use `PRINTER_NAME`. Opening history or
-normalizing a label does not queue another job. Reprint explicitly queues a saved
-label without a new FedEx shipment. Job completion confirms submission to the
-printer, not a physical scan. Set the Brother driver's stock size to 4 × 6 and
-verify the complete label and barcode on actual stock. Media sizing cannot be
-verified from this cloud environment.
+Use the virtualenv configured for the dev app if it differs. A working
+**Download 4 × 6 label PDF** confirms that the backend can already prepare
+that label. Pairing adds no server packages, environment keys or migrations.
 
 ## Brother QL-1110NWB setup
 
-Reuse the **existing Windows print-agent workstation and backend queue**. Install
-the Brother Windows driver and add the QL-1110NWB as a Windows printer (USB or
-network, as appropriate). Verify it can print from that workstation.
+Leave the picklist agent running. Use the [Windows guide](../ops/label_printer/READ-ME-FIRST.txt)
+to install one native dev label agent. The admin card is at **Settings → Overview →
+FedEx label printer** on [dev](https://dev-techhub.pythonanywhere.com/settings).
+Download and extract the Windows agent, set the portrait 4 × 6 stock, run
+`SETUP.cmd` and `PRINT-TEST-LABEL.cmd`, then check all four borders and the
+one-inch line. The installer uses its own virtual environment for requests,
+PyMuPDF, Pillow and pywin32. No PDF viewer or shared agent token is needed.
 
-Update the agent files and add its exact Windows queue name to `ops/print_agent/.env`:
+Check the waiting count, click **Generate pairing code** and open
+`START-LABEL-AGENT.cmd`. Enter the code when prompted. Each code expires after
+ten minutes or first use. Issuing a new code cancels the old one. The PC polls
+every 15 seconds while its window is open. **Agent online** means it checked in
+within the last minute. Confirm the PC name and Windows queue. Check the
+physical label and barcode even after Windows accepts a print.
 
-```dotenv
-PRINTER_NAME=<existing picklist printer queue>
-LABEL_PRINTER_NAME=Brother QL-1110NWB
-```
+The dev queue includes existing pending labels and one label per new sandbox
+box. The agent can claim only labels linked to saved sandbox shipments. The
+server supplies one prepared PDF per claim. Acknowledgements are restricted
+to that PC's active job. A lost confirmation never causes automatic resubmission.
+The operator can request **Reprint saved label** after checking for a physical
+copy. Downloading, pairing and reprinting never create a new shipment.
 
-Keep the existing `API_BASE_URL`, `AGENT_TOKEN`, and `SUMATRA_PDF_PATH`. Restart
-the agent. Use label stock wide enough for the full 4 × 6 label, and configure the
-Brother driver for the installed stock and correct cutting settings. The agent
-prints PDFs at actual size (`noscale`). Confirm the complete label fits and its
-barcode scans. Media sizing, margins, orientation, and the physical printer need
-workstation verification; they cannot be verified from the cloud development machine.
-
-When `LABEL_PRINTER_NAME` is empty, the agent claims only picklists. Legacy agents
-also claim only picklists. With it configured, the upgraded agent claims both job
-types and routes each to its corresponding printer. The bearer-token API and
-polling fallback are reused. No browser print dialog or public printer connection
-is needed. Label creation queues jobs durably; the agent's regular poll discovers
-them even without a Socket.IO wake-up.
+One internal `system_settings` row holds pairing hashes, PC and printer names,
+check-in time and the active job ID. The PC keeps its key under Windows user
+protection. Normal Settings responses and audit events omit the code and key.
+Admins can use **Disconnect PC** to revoke future requests. A print already
+submitted to Windows may still finish. Only one PC can pair at a time. The API
+requires the HTTPS dev origin and the `techhub-dns-dev` checkout used by the
+deployment workflow. A move to a different host or checkout requires updating
+the guards and agent URL. Production rollout is outside this sandbox setup.
 
 ## Failure and recovery behavior
 

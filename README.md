@@ -188,8 +188,8 @@ Picked → QA → Shipping → Mark Shipped → Delivered (carrier handoff)
 
 The [FedEx sandbox shipping pilot](docs/fedex-shipping.md) adds a post-QA packing
 workspace with saved product weights, numbered boxes or product cartons,
-multi-package FedEx label creation, and Brother label printing through the existing
-workstation agent. Sandbox labels do not change real carrier-handoff records.
+multi-package FedEx label creation and Brother label printing through a paired
+Windows agent on dev. Sandbox labels do not change real carrier-handoff records.
 
 - Work Area, Dock, and Shipped states; the queue provides a direct Mark Shipped action from Work Area or Dock
 - The API supports carrier and tracking fields, but the current Shipment Queue does not collect them
@@ -359,8 +359,8 @@ verifies authentication and Rates API access. Regular users cannot view or reque
 these diagnostics.
 
 FedEx shipment creation is **sandbox-only**. Saved 4 × 6 PDF labels are sent through
-the existing Windows print agent to a separately configured Brother QL-1110NWB
-queue; the existing picklist printer remains separate. Downloads/reprints reuse
+the dev label agent to the Brother QL-1110NWB. Keep the existing picklist agent
+running alongside it. Downloads and reprints reuse
 saved labels. Creating labels does not record a real carrier handoff or mark an
 order Delivered. A lost/uncertain carrier response blocks automatic resubmission.
 
@@ -410,8 +410,28 @@ deploy script does not install backend requirements. A hosting operator must
 install the updated requirements into the **dev app's backend virtualenv** before
 printing or downloading prepared labels; see the setup guide. App startup and
 original-label downloads remain available if the renderer has not been installed.
-Set the Brother driver's stock size to 4 × 6 and leave the agent at actual-size
-printing (`noscale`); physical fit and barcode scanning still need a test print.
+Set the Brother driver's stock size to portrait 4 × 6. Verify the native test page
+and a sandbox barcode on the physical printer.
+
+### Pair the dev label printer
+
+1. In [dev Settings](https://dev-techhub.pythonanywhere.com/settings), open
+   **Overview → FedEx label printer** as an admin. Choose **Download Windows agent**.
+2. Extract the ZIP in a fresh folder on the print PC. Leave the original picklist
+   agent running. Close any earlier dev label window. Run `SETUP.cmd` and
+   `PRINT-TEST-LABEL.cmd` to verify the QL-1110NWB before collecting jobs.
+3. Review the number waiting, then choose **Generate pairing code**. Open
+   `START-LABEL-AGENT.cmd` and enter the code within ten minutes. Leave the
+   window open. All waiting dev labels can print as soon as pairing succeeds.
+4. Check **Agent online**, the PC name and printer in Settings. New sandbox
+   shipments enqueue labels automatically. For an existing pending shipment,
+   wait for pickup. Check the actual output before requesting any reprint.
+
+Pairing uses the existing settings database. It needs no shared picklist token,
+PythonAnywhere configuration changes, backend package installation or migration.
+The PC installs its own Python dependencies and uses Windows printing directly.
+The per-PC key is protected by Windows under the current account. Admins can
+choose **Disconnect PC** to revoke it. See the [workstation guide](ops/label_printer/READ-ME-FIRST.txt).
 
 The label-crop fix uses `techhub-label-crop-fix.patch` and
 [its detailed commit message](docs/setup/shipping-label-crop-fix-commit-message.txt).
@@ -439,7 +459,7 @@ The deployment script runs Alembic and builds the frontend. This feature adds
 `0023_add_shipments`, `0024_shipping_contacts`, `0025_shipment_orders`, and
 `0026_shipping_delivery_merge`. On the dev server, configure
 sandbox credentials privately in `backend/.env`, enable Ship and Rates API access,
-and configure/restart the test print agent for the dev URL and Brother queue.
+and pair the Brother under dev Settings.
 Do not put real API keys, `.env`, or agent tokens in a commit.
 
 See [FedEx shipping setup and recovery](docs/fedex-shipping.md) for environment
@@ -485,6 +505,7 @@ label printing still require acceptance testing with the configured dev systems.
 | Vite development server | Local frontend with `/auth`, `/api`, and `/socket.io` proxies to port 8000 |
 | `backend/run_scheduler.py` | Separate polling, webhook maintenance, inventory refresh, and authorized compatibility-publication retry jobs |
 | `ops/print_agent/agent.py` | Optional Windows workstation worker for physical printing |
+| `ops/label_printer/label_agent.py` | Windows agent for paired FedEx sandbox labels on dev |
 
 The current PythonAnywhere experimental hosting entries run Gunicorn against `app.main:app`; [backend/wsgi.py](backend/wsgi.py) is also available for WSGI hosting. A separate Always-on task runs the scheduler. Session cleanup and audit archival also have a traffic-driven maintenance path. GitHub Actions invokes [scripts/deploy.sh](scripts/deploy.sh) over SSH for configured deployments; see [deployment setup](docs/setup/deployment.md) and the [delivery photo production handoff](docs/setup/delivery-proof-production-handoff.md) for the manual runtime steps.
 
@@ -584,7 +605,8 @@ Use [backend/.env.example](backend/.env.example) as a starting point, not an exh
 | **Browser access** | `FRONTEND_URL`, `CORS_ALLOWED_ORIGINS` |
 | **Storage** | `STORAGE_ROOT`, `TECHUB_DNS_LOCAL_STORAGE`, `SHAREPOINT_ENABLED`, `SHAREPOINT_SITE_URL`, `SHAREPOINT_FOLDER_PATH` |
 | **Email / Teams** | `SMTP_FROM_ADDRESS` (Graph sender), `EMAIL_FROM_NAME`, `TEAMS_NOTIFICATION_QUEUE_FOLDER` |
-| **Printing** | `PICKLIST_PRINT_AGENT_TOKEN` on the backend; matching `AGENT_TOKEN` and workstation options in `ops/print_agent/.env` |
+| **Picklists** | `PICKLIST_PRINT_AGENT_TOKEN` on the backend and matching `AGENT_TOKEN` in `ops/print_agent/.env` |
+| **FedEx sandbox labels** | One-time pairing code in admin Settings on dev. Windows stores the device key locally. |
 | **Preparation** | `CANOPYORDERS_*` for the tag-request upload and Teams workflow integration |
 | **Editors** | `VETTING_EDITOR_DOWNLOAD_URL`, `VETTING_EDITOR_UPLOAD_URL`, `WEBDAV_USERNAME`, `WEBDAV_PASSWORD`, `COMPATIBILITY_EDITOR_WEBDAV_FOLDER_URL` |
 | **Inventory / product checks** | `INVENTORY_REORDER_BIGCOMMERCE_*`, Inflow credentials; `INVENTORY_REORDER_LOCATION_ID` and `INVENTORY_REORDER_SCHEDULED_REFRESH_*` for reorder reports |

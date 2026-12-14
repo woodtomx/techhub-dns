@@ -1,5 +1,10 @@
 # Picklist Print Agent
 
+For **dev FedEx sandbox labels**, keep this agent running for picklists and
+install the [separate native label agent](../label_printer/READ-ME-FIRST.txt)
+from dev Settings. The token and PDF-viewer options below are for the original
+agent only. Run only one agent that collects dev labels.
+
 Fixed desktop agent for automatically printing first-time picklists and manually queued reprints.
 
 ## Configuration
@@ -30,7 +35,7 @@ python agent.py
 ```
 
 The agent joins the `print_jobs` Socket.IO room, wakes immediately on `print_job_available`, and still polls as a fallback in case the websocket is disconnected.
-# FedEx shipping-label extension
+## Optional legacy shipping-label extension
 
 The upgraded agent can also claim `shipping_label` jobs and send their 4 × 6 PDFs
 to a separate Brother QL-1110NWB Windows queue. Set `LABEL_PRINTER_NAME` to that

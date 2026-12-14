@@ -47,3 +47,9 @@ legacy/
 # Workstation print-agent secrets and Python cache
 ops/print_agent/.env
 ops/print_agent/__pycache__/
+ops/label_printer/__pycache__/
+ops/label_printer/*.json
+ops/label_printer/*.tmp
+ops/label_printer/*.dpapi
+ops/label_printer/*.lock
+ops/label_printer/*.pdf

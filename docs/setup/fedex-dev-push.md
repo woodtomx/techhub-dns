@@ -4,6 +4,37 @@ These instructions use a normal Git commit followed by a push to `dev`. A push h
 no separate title or description: those belong to the **commit** you push.
 The supplied `COMMIT-MESSAGE.txt` contains both, ready to copy.
 
+## Dev Brother pairing update
+
+For an existing dev clone that already includes the 4 × 6 fix, save
+`techhub-dev-label-pairing.patch` in Downloads. Use Git Bash to apply it.
+The clean-tree check stops on local changes. Only patch paths are staged.
+
+```bash
+cd ~/techhub-dns &&
+git switch dev &&
+test -z "$(git status --porcelain)" &&
+git pull --ff-only origin dev &&
+git apply --check --index "$HOME/Downloads/techhub-dev-label-pairing.patch" &&
+git apply --index "$HOME/Downloads/techhub-dev-label-pairing.patch" &&
+git diff --cached --name-only
+```
+
+If a command stops, check `git status --short` and resolve the cause before
+continuing. Review the listed paths and `git diff --cached`. When the pairing
+changes are the only staged files, push the included title and description.
+
+```bash
+git commit -F docs/setup/label-printer-pairing-commit-message.txt &&
+git push origin dev
+```
+
+Wait for **Deploy to PythonAnywhere → deploy-dev** to succeed on this commit.
+Open [dev Settings](https://dev-techhub.pythonanywhere.com/settings) as an admin
+and follow [the Windows instructions](../../ops/label_printer/READ-ME-FIRST.txt).
+This update uses existing sandbox configuration. The changes below describe
+earlier packages and fresh installations.
+
 ## Starting with only the change-files ZIP
 
 The change ZIP is not a cloned repository. Extract it somewhere separate from your
@@ -143,18 +174,18 @@ privately in `/home/techhub/techhub-dns-dev/backend/.env`, not in GitHub:
 - `FEDEX_ENABLED=true`
 - `FEDEX_CLIENT_ID`, `FEDEX_CLIENT_SECRET`, `FEDEX_ACCOUNT_NUMBER` from the sandbox project
 - `FEDEX_SHIPPER_JSON` with the sender's real contact/address details
-- Existing `PICKLIST_PRINT_AGENT_TOKEN` for the workstation worker
+- The existing `PICKLIST_PRINT_AGENT_TOKEN` applies only to the legacy agent.
+  Dev label pairing is independent of this setting.
 
 The FedEx project needs Ship API and Rates and Transit Times API access. Configure
 only sandbox credentials; the client hostname is fixed to FedEx sandbox. Restart
 or reload the dev web app after private environment changes. GitHub write access
 does not automatically grant access to these server settings.
 
-For the Brother QL-1110NWB, update the existing **test workstation agent** to target
-the dev URL and its matching agent token, keep the picklist printer under
-`PRINTER_NAME`, and set `LABEL_PRINTER_NAME` to the Brother's exact Windows queue
-name. Use correctly sized stock and validate physical label fit/barcode scanning.
-Keep testing isolated from the production print worker.
+For the Brother QL-1110NWB, use **dev Settings → Overview → FedEx label printer**.
+Download the Windows agent, test it on the PC and enter the one-time pairing code.
+The [PC guide](../../ops/label_printer/READ-ME-FIRST.txt) covers setup and recovery.
+Keep the existing picklist agent running with its original configuration.
 
 First, sign in as an admin and open **Settings → Overview → System status →
 FedEx Sandbox**, beside SharePoint. After the dev backend reloads, use **Refresh

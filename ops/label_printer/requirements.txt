@@ -1,0 +1,4 @@
+requests>=2.31.0,<3
+PyMuPDF>=1.26.7,<2
+Pillow>=10,<13
+pywin32>=306; sys_platform == "win32"

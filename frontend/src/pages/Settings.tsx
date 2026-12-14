@@ -9,6 +9,7 @@ import { SystemHealthCard } from "../components/settings/SystemHealthCard";
 import { IntegrationSmokeTestsCard } from "../components/settings/IntegrationSmokeTestsCard";
 import { WebhookManagementCard } from "../components/settings/WebhookManagementCard";
 import { PrintQueueCard } from "../components/settings/PrintQueueCard";
+import { LabelPrinterCard } from "../components/settings/LabelPrinterCard";
 import { RecoveryCard } from "../components/settings/RecoveryCard";
 import { OperatorOverrideCard } from "../components/settings/OperatorOverrideCard";
 
@@ -54,6 +55,7 @@ export default function Settings() {
             </div>
 
             <div className="space-y-6">
+                {isAdmin && window.location.origin === "https://dev-techhub.pythonanywhere.com" && <LabelPrinterCard />}
                 <WebhookManagementCard />
                 <PrintQueueCard />
             </div>
