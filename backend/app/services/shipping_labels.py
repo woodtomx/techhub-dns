@@ -8,7 +8,6 @@ from PIL import Image, ImageChops
 from app.utils.exceptions import ValidationError
 
 WIDTH, HEIGHT = 288, 432  # PDF points: 72 per inch.
-MARGIN = 6  # Preserve additional whitespace around all visible content.
 _PDF_LOCK = Lock()  # MuPDF must not run concurrently in a gthread web worker.
 
 
@@ -48,9 +47,12 @@ def _prepare_label_pdf(content: bytes) -> bytes:
                 left, top = 0, 0
             else:
                 ink = pymupdf.Rect(*(value / 2 for value in bounds))
-                if ink.width + 2 * MARGIN <= WIDTH and ink.height + 2 * MARGIN <= HEIGHT:
+                # The artwork must fit at 1:1. Center whatever whitespace is
+                # available rather than requiring a fixed extra border: FedEx's
+                # letter-page labels can legitimately use nearly all four inches.
+                if ink.width <= WIDTH and ink.height <= HEIGHT:
                     landscape = False
-                elif ink.width + 2 * MARGIN <= HEIGHT and ink.height + 2 * MARGIN <= WIDTH:
+                elif ink.width <= HEIGHT and ink.height <= WIDTH:
                     landscape = True
                 else:
                     raise ValidationError("Label content does not fit 4 x 6 without cutting or shrinking it; review the carrier original")

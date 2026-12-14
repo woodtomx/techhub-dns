@@ -238,3 +238,20 @@ it("keeps every original order location and address visible while changing the s
     expect(links[0]).toHaveAttribute("href", "/orders/order-1"); expect(links[1]).toHaveAttribute("href", "/orders/order-2");
     expect(links.every(link => link.getAttribute("target") === "_blank")).toBe(true);
 });
+
+it("keeps the real label preparation error visible and allows downloading the original", async () => {
+    const saved = savedWorkspace("created");
+    saved.shipment!.packages = [{ ...saved.shipment!.draft.boxes[0], index: 0, shipping_weight_lb: 3,
+        tracking_number: "MOCK-TRACKING", print_jobs: [] }];
+    vi.mocked(shippingApi.workspace).mockResolvedValue(saved);
+    vi.mocked(shippingApi.download).mockRejectedValueOnce(new Error("Label content does not fit 4 x 6; review the carrier original"))
+        .mockResolvedValue(undefined);
+    const user = openWorkspace(); await picker();
+    await user.click(screen.getByRole("button", { name: "Download 4 × 6 label PDF", exact: true }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Label content does not fit 4 x 6; review the carrier original");
+    await user.click(screen.getByRole("button", { name: "Download carrier original", exact: true }));
+    await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
+    expect(shippingApi.download).toHaveBeenLastCalledWith("order-1", 0, true);
+    expect(shippingApi.save).not.toHaveBeenCalled();
+    expect(shippingApi.releasePacking).not.toHaveBeenCalled();
+});

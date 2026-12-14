@@ -398,6 +398,13 @@ blank margins on larger pages are trimmed, and landscape labels are rotated to a
 refuses to cut or shrink content that cannot fit safely, and keeps **Download
 carrier original** available for review. It does not purchase another shipment.
 
+If an earlier version returned **Label content does not fit 4 x 6** for a letter-page
+FedEx PDF whose artwork already fits, apply the label-crop fix and retry the saved
+label. The crop now uses available whitespace instead of requiring an extra fixed
+border; content is neither cut nor scaled. Download failures show the server's
+actual message beside the label controls, with **Download carrier original** still
+available. Downloading again does not create a shipment or queue a print job.
+
 This uses the new `PyMuPDF==1.26.7` backend dependency. The current PythonAnywhere
 deploy script does not install backend requirements. A hosting operator must
 install the updated requirements into the **dev app's backend virtualenv** before
@@ -406,10 +413,10 @@ original-label downloads remain available if the renderer has not been installed
 Set the Brother driver's stock size to 4 × 6 and leave the agent at actual-size
 printing (`noscale`); physical fit and barcode scanning still need a test print.
 
-The packing-plan follow-up uses `techhub-packing-plan-update.patch` and
-[its detailed commit message](docs/setup/shipping-packing-plan-commit-message.txt).
-It targets the shipping update already on dev; no new dependencies, environment
-settings or database migrations are needed for this follow-up.
+The label-crop fix uses `techhub-label-crop-fix.patch` and
+[its detailed commit message](docs/setup/shipping-label-crop-fix-commit-message.txt).
+It targets the shipping features already on dev and adds no new dependency,
+environment setting or database migration. Existing saved labels can be retried.
 
 ### Apply the package and push it to dev
 

@@ -47,6 +47,24 @@ export function extractApiErrorMessage(error: unknown, fallback: string): string
   return fallback;
 }
 
+/** File downloads also return JSON errors as Blobs because of responseType: "blob". */
+export async function extractApiDownloadErrorMessage(error: unknown, fallback: string): Promise<string> {
+  if (typeof error === "object" && error !== null && "response" in error) {
+    const response = (error as { response?: { data?: unknown } }).response;
+    const body = response?.data;
+    if (typeof Blob !== "undefined" && body instanceof Blob) {
+      if (body.size > 65536) return fallback;
+      try {
+        const data: unknown = JSON.parse(await body.text());
+        return extractApiErrorMessage({ response: { data } }, fallback);
+      } catch {
+        return fallback;
+      }
+    }
+  }
+  return extractApiErrorMessage(error, fallback);
+}
+
 export function shouldThrowToBoundary(error: unknown): boolean {
   if (typeof error === "object" && error !== null && "response" in error) {
     const candidate = error as {

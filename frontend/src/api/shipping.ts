@@ -1,4 +1,5 @@
 import apiClient from "./client";
+import { extractApiDownloadErrorMessage } from "../utils/apiErrors";
 
 export interface ShippingProduct {
     product_id: string;
@@ -153,7 +154,10 @@ export const shippingApi = {
         (await apiClient.post(`/shipping/orders/${orderId}/rates`, { expected_revision: revision }, { timeout: 80000 })).data,
     print: async (orderId: string, index: number) => apiClient.post(`/shipping/orders/${orderId}/labels/${index}/print`),
     download: async (orderId: string, index: number, original = false) => {
-        const response = await apiClient.get<Blob>(`/shipping/orders/${orderId}/labels/${index}`, { responseType: "blob", params: original ? { original: "1" } : undefined });
+        const response = await apiClient.get<Blob>(`/shipping/orders/${orderId}/labels/${index}`, { responseType: "blob", params: original ? { original: "1" } : undefined })
+            .catch(async (error: unknown) => {
+                throw new Error(await extractApiDownloadErrorMessage(error, "Label download failed. Try the carrier original."));
+            });
         const url = URL.createObjectURL(response.data);
         const link = document.createElement("a");
         link.href = url;

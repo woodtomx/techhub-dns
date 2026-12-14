@@ -202,11 +202,30 @@ sandbox shipment to verify Ship API access; printing needs the test workstation.
 The source FedEx PDF remains saved unchanged. The ordinary label download and the
 print-agent file endpoint prepare the same 4 × 6-inch (288 × 432-point) PDF. An
 already-correct page is retained byte-for-byte. On larger pages, only blank margins
-are trimmed, with extra whitespace retained around visible content. A landscape
+are trimmed, with the available whitespace retained around visible content rather
+than a mandatory extra border. A landscape
 6 × 4 label is rotated. Original text and barcode vector objects are copied at 1:1;
 the rendering pass locates margins and is not the printed label. Malformed, blank,
 multi-page or oversized-content PDFs are refused rather than silently clipping or
 shrinking. **Download carrier original** bypasses preparation for inspection.
+
+### Letter-page labels rejected by the earlier crop check
+
+Some FedEx PDFs contain a valid near-full-width 4 × 6 label on letter-size paper.
+The earlier crop check added a mandatory 6-point border on both sides before
+checking fit, incorrectly rejecting artwork that fits the stock at original scale.
+The corrected check compares the artwork itself with the stock, then centers the
+available blank margin. It still rejects genuinely oversized content and does not
+shrink, rasterize or clip label objects. Portrait and landscape cases are covered
+by synthetic regression fixtures; uploaded customer labels are not included in
+source control or test fixtures.
+
+The fix also decodes JSON error responses returned as Blobs by PDF downloads. The
+server's actual message remains visible near the label controls, rather than just
+an HTTP 400 toast. HTML/binary/oversized error bodies use a safe fallback. Original
+PDF download remains available. Retrying the existing label uses the saved carrier
+result, without creating another shipment or print job. This fix adds no dependency,
+private environment setting, printer-agent change or database migration.
 
 A hosting operator must install the new dependency **before testing prepared
 labels**. From a PythonAnywhere Bash console on the dev server:

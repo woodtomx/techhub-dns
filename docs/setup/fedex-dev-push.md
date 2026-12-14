@@ -254,3 +254,22 @@ Repeated helper text and duplicate price summaries are removed.
 No added dependency, environment edit, printer update or database migration is
 needed for this follow-up. Existing sandbox, cheapest-price, over-$100 confirmation,
 product-weight, PDF preparation and print-agent behavior remain in place.
+
+
+## December 14 label-crop and download-error fix
+
+Targets dev `776164821db57d86eff058e203cdc74acf68f97f`. Apply only the new
+`techhub-label-crop-fix.patch` from `techhub-label-crop-fix.zip`, then use
+`docs/setup/shipping-label-crop-fix-commit-message.txt` for the detailed commit.
+The ZIP includes `APPLY-LABEL-CROP-FIX.md` with exact Git Bash commands.
+
+This fixes near-full-width FedEx artwork on letter pages being rejected by a
+mandatory extra border. PDFs are still prepared at original scale and truly
+oversized content is refused. It also shows the real backend PDF error when a
+file download fails. No dependency, .env, migration or Windows agent update is
+added by this patch. The already installed PyMuPDF requirement remains in use.
+
+After deployment, reopen the existing shipment and retry Download 4 × 6 label PDF.
+The saved carrier original remains unchanged; do not create another shipment to
+retry a download. The print agent uses the same corrected PDF path. Verify a real
+sandbox test print's fit and barcode scanning on the Brother when available.

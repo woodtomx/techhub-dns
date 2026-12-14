@@ -95,6 +95,10 @@ function PackingEditor({ data, orderId, refresh }: { data: Workspace; orderId: s
         onSuccess: result => { setConfirm(false); refresh(); if (result.status === "created") toast.success("FedEx sandbox labels saved and queued for the Brother printer"); else toast.info(result.last_error ?? "Shipment is processing. Refresh for its current status."); },
         onError: (error: unknown) => { setConfirm(false); refresh(); toast.error(extractApiErrorMessage(error, "Could not confirm shipment creation. Refresh its status before continuing.")); },
     });
+    const download = useMutation({
+        mutationFn: ({ index, original = false }: { index: number; original?: boolean }) => original ? shippingApi.download(orderId, index, true) : shippingApi.download(orderId, index),
+        onError: (error: unknown) => toast.error(extractApiErrorMessage(error, "Label download failed")),
+    });
     const reprint = useMutation({
         mutationFn: (index: number) => shippingApi.print(orderId, index),
         onSuccess: () => { toast.success("Saved label queued for printing"); refresh(); },
@@ -147,11 +151,12 @@ function PackingEditor({ data, orderId, refresh }: { data: Workspace; orderId: s
             {shipment.master_tracking_number && <p>Master tracking: <strong>{shipment.master_tracking_number}</strong></p>}
             {shipment.status === "creating" && <p className="text-sm">FedEx creation was started. The app will not submit it again. If it stays here after a server interruption, ask an admin to reconcile transaction {shipment.id} with FedEx.</p>}
             {shipment.status === "processing_response" && <Button disabled={busy} onClick={() => create.mutate(false)}>Finish processing saved FedEx response</Button>}
+            {download.isError && <p role="alert" className="text-sm text-destructive">{extractApiErrorMessage(download.error, "Label download failed")}</p>}
             {shipment.packages.map(box => <div key={box.index} className="rounded-lg border border-border p-4 space-y-2">
                 <p className="break-words font-medium">{box.name} · {box.shipping_weight_lb} lb · {box.tracking_number}</p>
                 <p className="text-xs text-muted-foreground">{box.print_jobs.map(job => `Print: ${job.status}${job.last_error ? ` — ${job.last_error}` : ""}`).join("; ") || "Not queued"}</p>
-                <div className="flex flex-wrap gap-2"><Button variant="outline" onClick={() => void shippingApi.download(orderId, box.index).catch(error => toast.error(extractApiErrorMessage(error, "Download failed")))}>Download 4 × 6 label PDF</Button>
-                    <Button variant="outline" onClick={() => void shippingApi.download(orderId, box.index, true).catch(error => toast.error(extractApiErrorMessage(error, "Download failed")))}>Download carrier original</Button>
+                <div className="flex flex-wrap gap-2"><Button variant="outline" disabled={download.isPending} onClick={() => download.mutate({ index: box.index })}>Download 4 × 6 label PDF</Button>
+                    <Button variant="outline" disabled={download.isPending} onClick={() => download.mutate({ index: box.index, original: true })}>Download carrier original</Button>
                     <Button disabled={reprint.isPending || box.print_jobs.some(job => ["pending", "claimed"].includes(job.status))} onClick={() => reprint.mutate(box.index)}>Reprint saved label</Button></div>
             </div>)}
         </section>}

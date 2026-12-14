@@ -120,3 +120,43 @@ def test_concurrent_label_downloads_return_consistent_vector_pages():
         results = list(pool.map(printable_label_pdf, [original] * 8))
     for result in results:
         check_label(result)
+
+
+def near_full_width_letter_label():
+    """Fictional label with carrier-style artwork that leaves under 6pt each side."""
+    buffer = BytesIO()
+    canvas = Canvas(buffer, pagesize=(612, 792), invariant=1)
+    canvas.translate(33, 356)
+    canvas.setFont("Helvetica", 12)
+    canvas.drawString(5, 385, "EXAMPLE RECEIVER")
+    canvas.drawString(5, 367, "100 Example Street")
+    canvas.drawString(5, 349, "Houston TX 77001")
+    Code128("EXAMPLE123456", barHeight=60, barWidth=1).drawOn(canvas, 18, 36)
+    canvas.setLineWidth(0.5)
+    canvas.line(0, 405, 281, 405)
+    canvas.line(0, 0, 281, 0)
+    canvas.save()
+    return buffer.getvalue()
+
+
+@pytest.mark.parametrize("rotation", [0, 90])
+def test_letter_page_label_fits_without_mandatory_extra_side_padding(rotation):
+    content = near_full_width_letter_label()
+    if rotation:
+        with pymupdf.open(stream=content, filetype="pdf") as source:
+            source[0].set_rotation(rotation)
+            content = source.tobytes()
+    result = printable_label_pdf(content)
+    check_label(result)
+    with pymupdf.open(stream=content, filetype="pdf") as source, pymupdf.open(stream=result, filetype="pdf") as output:
+        assert output[0].get_text().split() == source[0].get_text().split()
+        assert len(output[0].get_drawings()) == len(source[0].get_drawings())
+
+
+def test_artwork_wider_and_taller_than_stock_is_still_rejected():
+    buffer = BytesIO()
+    canvas = Canvas(buffer, pagesize=(612, 792))
+    canvas.rect(33, 356, 291, 405, stroke=1, fill=0)
+    canvas.save()
+    with pytest.raises(ValidationError, match="does not fit 4 x 6"):
+        printable_label_pdf(buffer.getvalue())
