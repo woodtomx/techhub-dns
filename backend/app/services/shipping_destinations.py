@@ -1,4 +1,5 @@
 """Match city/sub-location from order addresses to saved FedEx contacts conservatively."""
+import json
 import re
 
 
@@ -8,6 +9,36 @@ def normalized(value):
 
 def order_city(order):
     return " ".join(str(((order.inflow_data or {}).get("shippingAddress") or {}).get("city") or "").split())
+
+
+def packing_location_key(order):
+    """Compare original delivery sites independently of the chosen FedEx contact."""
+    def clean(value):
+        return " ".join(str(value or "").casefold().split())
+
+    address = (order.inflow_data or {}).get("shippingAddress") or {}
+    if not isinstance(address, dict):
+        return None
+    city = clean(address.get("city"))
+    location = clean(order.delivery_location) or city
+    if not location:
+        return None
+    # Some satellite sites use a city as their location and a site number
+    # on the company, street or suite line. Keep requester names out of it.
+    site_numbers = re.findall(r"\b\d{3,}\b", clean(address.get("companyName")))
+    state = clean(address.get("stateProvince") or address.get("state"))
+    if state == "texas":
+        state = "tx"
+    postal = clean(address.get("postalCode")).split("-")[0]
+    return json.dumps([location, city or location, state, postal, clean(address.get("address1")),
+                       clean(address.get("address2")), site_numbers])
+
+
+def mixed_locations(orders):
+    if len(orders) < 2:
+        return False
+    keys = {packing_location_key(order) for order in orders}
+    return None in keys or len(keys) > 1
 
 
 def postal_matches(left, right):

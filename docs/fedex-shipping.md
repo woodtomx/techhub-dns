@@ -16,7 +16,9 @@ Sandbox tracking numbers and labels must not be used for real deliveries.
 3. In **Shipping**, select the ready orders by order number. All QA-completed
    Shipping orders appear directly, including those with missing, ambiguous, or
    different original addresses. Search by order number, select individual rows,
-   or use **Select shown orders**. Select up to 50 orders and choose **Pack N orders
+   or use **Select shown orders**. When multiple locations are visible, first
+   select one order. Other locations remain visible with disabled checkboxes.
+   Select up to 50 matching orders and choose **Pack N orders
    together**. Existing shipment members reopen their saved shipment and cannot be
    selected into a second shipment.
    In packing, assign each unit to Box 1, Box 2, and further numbered boxes as
@@ -38,8 +40,8 @@ Sandbox tracking numbers and labels must not be used for real deliveries.
    In **Confirm recipient**, saved contacts load automatically and the **Ship to
    saved FedEx contact** selector is always shown. Search by city, location,
    contact name, or address. Any staff member preparing a shipment can choose the
-   actual saved destination for all selected orders, even when the source orders
-   list different requesters, cities, or incomplete/unmatched addresses. For example, choose the saved
+   actual saved destination for a compatible group, even when the source orders
+   list different requesters. For example, choose the saved
    Galveston contact when orders use different requester names but ship to the
    same receiver. Selecting it fills in that contact's recipient, phone, and
    complete address without an admin override. All selected orders ship to that
@@ -82,6 +84,32 @@ They do not mark the order Delivered, write sandbox tracking into real carrier
 fields, move it to the dock, fulfill Inflow, notify a customer, or book a pickup.
 The existing manual carrier-handoff action remains available for normal operations.
 The sandbox request specifies an existing scheduled pickup; it does not create one.
+
+## Combining orders by location
+
+The first selected order sets the delivery location. Select either Galveston
+order to pack it with the other Galveston order. Houston stays visible and
+disabled. **Clear selection** lets you start with Houston instead. Search,
+**Select shown orders**, browser Back and released plans follow the same rule.
+
+TechHub compares the original location (falling back to city), city, state,
+ZIP before the hyphen, street, suite and site numbers on the company line.
+Capitalization, extra whitespace and requester names do not matter. Texas and
+TX match. Dallas 3300 and Dallas 3302 stay separate even if both list Dallas
+as their city. Missing or inconsistent details can prevent a match. An order
+missing both location and city can still ship by itself.
+
+For a spelling error or an authorized reroute, an admin can check **Allow
+different locations (admin only)** on **Ready orders**, select the orders,
+then verify one shared destination in packing. This exception is recorded
+with the operator and order IDs when packing is saved. The separate one-off
+address permission is still required to type a new recipient.
+
+An admin must also get prices and create labels for an overridden plan. If
+the approved locations change, review and save again before pricing. For a
+mixed plan saved before this update, an admin can approve it in packing or
+staff can clear the plan and repack separately. Created shipments and label
+downloads remain available.
 
 ## inFlow Ship tab
 
@@ -198,8 +226,8 @@ contains the clear action.
 The confirmation loads the current plan and lists all its member orders, including
 members outside the current search. **Keep packing plan** changes nothing.
 Confirming **Clear packing plan** releases all members together and clears boxes,
-recipient selection and quote. Members become available and are selected on the
-same screen, alongside any other selected orders up to the 50-order limit. Search
+recipient selection and quote. Members become available on the same screen.
+The first released order and compatible orders are selected up to the 50-order limit. Search
 is cleared so the returned orders are visible. Staff can remove any member,
 including the previous primary order, add others, repack, save and quote again.
 QA, product weights, contacts and carrier-handoff state remain unchanged.
@@ -223,7 +251,7 @@ These references come from each order's stored delivery location and shipping
 address; they are never filled from the selected shipping contact. Missing details
 remain marked as unlisted, with an order-details link. Selecting a saved contact
 updates the shipment recipient while retaining references such as Dallas 3300 and
-Dallas 3302. No city/address matching prerequisite is reintroduced. Values render
+Dallas 3302. Changing contacts does not bypass location checks. Values render
 as React text. Repeated guidance and duplicate price summaries are removed while
 operational errors, missing weights, unassigned counts and confirmations remain.
 

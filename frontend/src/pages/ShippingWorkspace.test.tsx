@@ -260,15 +260,26 @@ it("offers prepared 4x6 and original downloads from an existing label without cr
 });
 
 
-it("keeps every original order location and address visible while changing the shipping contact", async () => {
+it("blocks mixed locations when staff open a direct packing link", async () => {
+    vi.mocked(shippingApi.workspace).mockResolvedValue({ ...workspace, location_conflict: true });
+    openWorkspace();
+    expect(await screen.findByRole("alert")).toHaveTextContent("different or missing delivery locations");
+    expect(screen.queryByLabelText("Package for TH-EXAMPLE Laptop unit 1")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Allow different locations/ })).not.toBeInTheDocument();
+});
+
+it("keeps original locations visible when an admin approves mixed orders with a saved contact", async () => {
+    auth.isAdmin = true;
     const original = (location: string) => ({ recipient_name: `Requester ${location}`, location,
         address: { company: "Example Department", address1: "100 Original St", address2: location, city: "Dallas", state: "TX", postal_code: "75001", country: "US" } });
-    const batch = { ...workspace, order_ids: ["order-1", "order-2"], orders: [
+    const batch = { ...workspace, location_conflict: true, order_ids: ["order-1", "order-2"], orders: [
         { id: "order-1", order_number: "TH-EXAMPLE", delivery_details: original("Dallas 3300") },
         { id: "order-2", order_number: "TH-SECOND", delivery_details: original("Dallas 3302") },
     ] };
     vi.mocked(shippingApi.workspace).mockResolvedValue(batch);
-    const user = openWorkspace(); const select = await picker();
+    const user = openWorkspace();
+    await user.click(await screen.findByRole("button", { name: /Allow different locations/ }));
+    const select = await picker();
     const panel = screen.getByRole("region", { name: "Original order delivery details" });
     expect(within(panel).getByRole("article", { name: "Original delivery for TH-EXAMPLE" })).toHaveTextContent("Dallas 3300");
     expect(within(panel).getByRole("article", { name: "Original delivery for TH-SECOND" })).toHaveTextContent("Dallas 3302");
@@ -278,6 +289,11 @@ it("keeps every original order location and address visible while changing the s
     const links = within(panel).getAllByRole("link", { name: "Open original order details" });
     expect(links[0]).toHaveAttribute("href", "/orders/order-1"); expect(links[1]).toHaveAttribute("href", "/orders/order-2");
     expect(links.every(link => link.getAttribute("target") === "_blank")).toBe(true);
+    await pack(user);
+    await user.click(screen.getByRole("button", { name: "Save packing & review totals" }));
+    expect(shippingApi.save).toHaveBeenCalledWith("order-1", expect.objectContaining({
+        location_override: true, manual_address_override: false, contact_id: contact.id,
+    }), 0);
 });
 
 it("keeps the real label preparation error visible and allows downloading the original", async () => {

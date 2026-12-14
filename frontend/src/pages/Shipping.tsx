@@ -4,6 +4,7 @@ import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
 
 import { ordersApi } from "../api/orders";
+import { useAuth } from "../contexts/AuthContext";
 import { shippingApi } from "../api/shipping";
 import type { ShippingQueueOrder } from "../api/shipping";
 import { Button } from "../components/ui/button";
@@ -18,8 +19,13 @@ import { ShippingWorkflowStatus } from "../types/order";
 import { extractApiErrorMessage } from "../utils/apiErrors";
 
 const selectable = (order: ShippingQueueOrder) => !order.shipment_id && order.products.some(product => product.quantity > 0);
+const sameLocation = (first: ShippingQueueOrder, order: ShippingQueueOrder) =>
+    first.id === order.id || (!!first.packing_location && first.packing_location === order.packing_location);
 
 export default function Shipping() {
+    const { isAdmin } = useAuth();
+    const [override, setOverride] = useState(false);
+    const allowMixed = isAdmin && override;
     const navigate = useNavigate();
     const client = useQueryClient();
     const [params, setParams] = useSearchParams();
@@ -30,19 +36,21 @@ export default function Shipping() {
     const query = useQuery({ queryKey: ["shipping-queue"], queryFn: shippingApi.queue, refetchInterval: 10000, enabled: tab === "ready" });
     const orders = query.data?.orders ?? [];
     const available = orders.filter(selectable);
-    const selectedOrders = available.filter(order => selected.includes(order.id));
+    const byId = new Map(available.map(order => [order.id, order]));
+    const requested = selected.map(id => byId.get(id)).filter((order): order is ShippingQueueOrder => !!order);
+    const first = requested[0];
+    const compatible = (order: ShippingQueueOrder) => allowMixed || !first || sameLocation(first, order);
+    const selectedOrders = requested.filter(compatible);
     const selectedIds = selectedOrders.map(order => order.id);
+    const mixed = selectedOrders.some(order => !sameLocation(first, order));
     const visible = orders.filter(order => order.order_number.toLowerCase().includes(search.trim().toLowerCase()));
-    const visibleAvailable = visible.filter(selectable);
+    const visibleAvailable = visible.filter(order => selectable(order) && compatible(order));
+    const chooseFirst = !first && !allowMixed && visibleAvailable.some(order => !sameLocation(visibleAvailable[0], order));
     const allShownSelected = visibleAvailable.length > 0 && visibleAvailable.every(order => selectedIds.includes(order.id));
     useEffect(() => {
-        if (!query.data) return;
-        const eligibleIds = new Set(query.data.orders.filter(selectable).map(order => order.id));
-        setSelected(current => {
-            const next = current.filter(id => eligibleIds.has(id));
-            return next.length === current.length ? current : next;
-        });
-    }, [query.data]);
+        // Reservations, a changed address or a restored URL can invalidate a selection.
+        if (query.data && selectedIds.length !== selected.length) setSelected(selectedIds);
+    }, [query.data, selectedIds, selected.length]);
     const handoff = useMutation({
         mutationFn: (orderId: string) => ordersApi.updateShippingWorkflow(orderId, { status: ShippingWorkflowStatus.SHIPPED }),
         onSuccess: async (_data, orderId) => {
@@ -54,6 +62,7 @@ export default function Shipping() {
     const planCleared = async (orderIds: string[]) => {
         client.removeQueries({ queryKey: ["shipping-workspace"] });
         await Promise.all([client.invalidateQueries({ queryKey: ["shipping-queue"] }), client.invalidateQueries({ queryKey: ["shipping-history"] })]);
+        setOverride(false);
         setSelected(current => [...new Set([...orderIds, ...current])].slice(0, 50));
         setSearch("");
         setParams(current => { const next = new URLSearchParams(current); next.delete("search"); return next; }, { replace: true });
@@ -68,7 +77,7 @@ export default function Shipping() {
         const queueParams = new URLSearchParams(params);
         if (search) queueParams.set("search", search);
         navigate(`/shipping?${queueParams}`, { replace: true });
-        navigate(`/shipping/orders/${selectedIds[0]}?${params}`);
+        navigate(`/shipping/orders/${selectedIds[0]}?${params}`, { state: { locationOverride: mixed && allowMixed } });
     };
     return <div className="mx-auto max-w-6xl space-y-6 p-4 sm:p-6">
         <div className="space-y-2"><h1 className="text-2xl font-semibold">Shipment Queue</h1>
@@ -85,14 +94,25 @@ export default function Shipping() {
                 <div className="flex flex-wrap items-center justify-between gap-3"><h2 className="text-lg font-semibold">1. Select orders ({orders.length})</h2>
                     <span className="text-sm text-muted-foreground">{selectedIds.length} selected · up to 50 per shipment</span></div>
                 <div className="flex flex-wrap items-center gap-3"><Input aria-label="Search order number" placeholder="Find an order number…" className="max-w-sm" value={search} onChange={e => setSearch(e.target.value)} />
-                    <Button variant="outline" disabled={!visibleAvailable.length} onClick={toggleShown}>{allShownSelected ? "Clear shown orders" : "Select shown orders"}</Button>
-                    <Button variant="outline" disabled={!selectedIds.length} onClick={() => setSelected([])}>Clear selection</Button></div>
+                    <Button variant="outline" disabled={chooseFirst || !visibleAvailable.length} onClick={toggleShown}>{allShownSelected ? "Clear shown orders" : "Select shown orders"}</Button>
+                    <Button variant="outline" disabled={!selectedIds.length} onClick={() => { setSelected([]); setOverride(false); }}>Clear selection</Button></div>
+                {isAdmin && <label className="flex items-center gap-2 text-sm">
+                    <input type="checkbox" checked={allowMixed} onChange={e => setOverride(e.target.checked)} />
+                    Allow different locations (admin only)
+                </label>}
+                {chooseFirst && <p className="text-sm text-muted-foreground">Choose one order to select others at the same location.</p>}
+                {allowMixed && <p role="status" className="text-sm font-medium">Location override on. Confirm all selected orders should go to one address.</p>}
+                {first && !allowMixed && available.some(order => !compatible(order)) &&
+                    <p role="status" className="text-sm text-muted-foreground">{first.packing_location
+                        ? `Only orders matching ${first.order_number}’s delivery location can be added.`
+                        : "This order has no confirmed location. Pack it separately or ask an admin."}</p>}
                 {!orders.length && <p className="text-sm text-muted-foreground">No QA-ready orders are waiting for shipping.</p>}
                 {!!orders.length && !visible.length && <p className="text-sm text-muted-foreground">No order numbers match your search.</p>}
                 {visible.map(order => <div key={order.id} className="rounded-lg border border-border p-4 space-y-3">
-                    <label className="flex items-start gap-3"><input className="mt-1" type="checkbox" aria-label={`Select ${order.order_number}`} checked={selectedIds.includes(order.id)} disabled={!selectable(order) || (selectedIds.length >= 50 && !selectedIds.includes(order.id))} onChange={e => setSelected(current => e.target.checked ? [...new Set([...current, order.id])] : current.filter(id => id !== order.id))} />
+                    <label className="flex items-start gap-3"><input className="mt-1" type="checkbox" aria-label={`Select ${order.order_number}`} checked={selectedIds.includes(order.id)} disabled={!selectable(order) || !compatible(order) || (selectedIds.length >= 50 && !selectedIds.includes(order.id))} onChange={e => setSelected(e.target.checked ? [...selectedIds, order.id] : selectedIds.filter(id => id !== order.id))} />
                         <span><strong>{order.order_number}</strong><span className="ml-2 text-sm text-muted-foreground">{order.recipient_name || "Recipient not listed"}{order.city && !order.delivery_details ? ` · ${order.city}` : ""}</span>
                             <span className="mt-1 block text-sm">{order.products.map(product => `${product.quantity} × ${product.name}`).join(" · ") || "No unshipped physical products"}</span>
+                            {selectable(order) && !compatible(order) && <span className="mt-1 block text-xs text-muted-foreground">{order.packing_location ? "Different delivery location" : "Location unknown"}</span>}
                             {order.shipment_id && <span className="mt-1 block text-xs text-muted-foreground">{["draft", "rejected"].includes(order.shipment_status ?? "") ? "Saved packing plan · clear it to change orders." : shippingStatusLabel(order.shipment_status ?? "")}</span>}</span></label>
                     {order.delivery_details && <OriginalOrderDeliveryDetails orders={[order]} compact />}
                     <div className="flex flex-wrap items-center gap-2">{!order.delivery_details && <Link className="text-sm underline" to={`/orders/${order.id}`}>Order details</Link>}

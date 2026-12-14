@@ -337,8 +337,13 @@ The shipping pilot adds a post-QA packing workspace. In **Shipping**, select rea
 orders by order number, then **Pack N orders together**. All QA-completed shipping
 orders appear directly; matching an order's original address to the contact book
 is not required. Select up to 50 orders, pack their products, and choose the one
-saved FedEx recipient for that shipment. Source requester names/cities can differ;
-the explicitly selected recipient supplies the actual shipping address.
+saved FedEx recipient for that shipment. The first order determines which other
+orders can be packed with it. Requester names, capitalization and extra spaces
+do not affect matching. **Galveston** matches **galveston**. **Dallas 3300**
+and **Dallas 3302** stay separate. For an approved reroute or spelling error,
+an admin can select **Allow different locations (admin only)** for that shipment.
+The [location rules](docs/fedex-shipping.md#combining-orders-by-location) also
+apply when pricing or creating labels.
 
 Assign units to Box 1, Box 2, and additional numbered boxes as needed. **Add another
 box** creates the next number, and **New numbered box** in any product selector

@@ -17,14 +17,16 @@ def test_workspace_and_queue_keep_each_original_location_separate_from_selected_
     contact.recipient = {**contact.recipient, "name": "Chosen Galveston Receiver", "city": "Galveston"}
     db.commit()
     before = [deepcopy(order.inflow_data) for order in (first, second)]
-    svc = service(db)
+    svc = service(db, is_admin=True)
     initial = svc.workspace("order-1", ["order-1", "order-2"], "contact-1")
     assert initial["recipient"]["city"] == "Galveston"
     refs = {order["id"]: order["delivery_details"] for order in initial["orders"]}
     assert refs["order-1"]["location"] == refs["order-1"]["address"]["address2"] == "Dallas 3300"
     assert refs["order-2"]["location"] == refs["order-2"]["address"]["address2"] == "Dallas 3302"
     assert refs["order-1"]["address"]["state"] == "TX"
-    svc.save_draft("order-1", combined_plan(db), "staff")
+    draft = combined_plan(db)
+    draft.location_override = True
+    svc.save_draft("order-1", draft, "admin")
     saved = svc.workspace("order-2")
     assert {order["id"]: order["delivery_details"] for order in saved["orders"]} == refs
     assert {order["id"]: order["delivery_details"] for order in svc.shipping_queue()["orders"]} == refs

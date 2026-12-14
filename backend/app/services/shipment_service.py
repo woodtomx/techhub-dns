@@ -24,7 +24,7 @@ from app.services.fedex_inflow import prepare_sync, sync_created
 from app.services.fedex_service import FedExRejected, FedExService, shipping_date
 from app.services.inflow_categories import excluded_from_shipping_catalog
 from app.services.inflow_service import InflowService
-from app.services.shipping_destinations import order_city
+from app.services.shipping_destinations import mixed_locations, order_city, packing_location_key
 from app.services.shipping_product_identity import plain_label, product_identity
 from app.utils.exceptions import ConflictError, ExternalServiceError, NotFoundError, ValidationError
 from app.utils.pdf_helpers import filter_picklines
@@ -126,6 +126,10 @@ class ShipmentService:
         if len(ids) != len(set(ids)) or order.id not in ids:
             raise ValidationError("Select distinct orders including the primary order")
         orders = [self.order(order_id, ready=True) for order_id in sorted(ids)]
+        if draft.location_override and not self.is_admin:
+            raise ValidationError("Only an admin can override order locations")
+        if mixed_locations(orders) and not draft.location_override:
+            raise ValidationError("Different or missing order locations. Pack separately or ask an admin to override.")
         return orders
 
     def shipping_queue(self) -> dict:
@@ -140,6 +144,7 @@ class ShipmentService:
             rows.append({"id": order.id, "order_number": order.inflow_order_id, "recipient_name": order.recipient_name,
                 "city": order_city(order), "address": (order.inflow_data or {}).get("shippingAddress") or {},
                 "delivery_details": order_delivery_details(order),
+                "packing_location": packing_location_key(order),
                 "products": shipping_items(order, products), "shipment_id": shipment.id if shipment else None,
                 "shipment_order_id": shipment.order_id if shipment else None,
                 "shipment_status": shipment.status if shipment else None,
@@ -192,6 +197,7 @@ class ShipmentService:
         if not shipment:
             return None
         draft = dict(shipment.draft)
+        draft.pop("approved_locations", None)
         sync = draft.pop("inflow_sync", None)
         if shipment.environment == "sandbox" and shipment.status == "created" and db is not None:
             # Existing sandbox labels can preview the mapping without being recreated.
@@ -237,6 +243,7 @@ class ShipmentService:
             country = "US"
         contact = self.db.get(ShippingContact, contact_id) if contact_id and not existing else None
         result = {
+            "location_conflict": mixed_locations(members),
             "order_number": order.inflow_order_id, "order_status": order.status,
             "order_ids": member_ids, "orders": [{"id": member.id, "order_number": member.inflow_order_id,
                 "delivery_details": order_delivery_details(member)} for member in members],
@@ -404,7 +411,11 @@ class ShipmentService:
     def reviewed_boxes(self, order: Order, shipment: Shipment, revision: int) -> list[dict]:
         if shipment.revision != revision:
             raise ConflictError("Packing changed; reload and review it before continuing")
-        boxes = self.calculate(order, self.draft_schema(shipment, revision))
+        draft = self.draft_schema(shipment, revision)
+        boxes = self.calculate(order, draft)
+        if draft.location_override and shipment.draft.get("approved_locations") != {
+                key: packing_location_key(self.order(key)) for key in (draft.order_ids or [order.id])}:
+            raise ValidationError("Order locations changed. Review and save the location override again.")
         if boxes != shipment.draft["computed_boxes"]:
             raise ConflictError("Product weights or order items changed; save and review packing again")
         return boxes
@@ -462,6 +473,8 @@ class ShipmentService:
         self.db.query(Order).filter(Order.id.in_(ids)).order_by(Order.id).with_for_update().populate_existing().all()
         boxes = self.calculate(order, draft)
         data = {**draft.model_dump(exclude={"expected_revision"}), "computed_boxes": boxes}
+        if draft.location_override:
+            data["approved_locations"] = {key: packing_location_key(self.order(key)) for key in ids}
         shipment = self.get(order_id)
         if shipment is None:
             if draft.expected_revision != 0:
@@ -509,7 +522,8 @@ class ShipmentService:
             self.db.rollback()
             raise ConflictError("Another user reserved an order; reload the shipping queue") from exc
         AuditService(self.db).log_order_action(order_id, "shipping_packing_saved", actor,
-            audit_metadata={"contact_id": draft.contact_id, "manual_address_override": draft.manual_address_override, "order_ids": ids})
+            audit_metadata={"contact_id": draft.contact_id, "manual_address_override": draft.manual_address_override,
+                            "location_override": draft.location_override, "order_ids": ids})
         self.db.commit()
         self.db.refresh(shipment)
         return shipment

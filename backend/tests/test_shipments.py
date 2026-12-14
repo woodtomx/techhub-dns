@@ -668,14 +668,24 @@ def test_combined_products_require_exact_per_order_quantities(db, wrong_owner):
         service(db).save_draft("order-1", draft, "staff")
 
 
-@pytest.mark.parametrize("admin_override", [False, True])
-def test_selected_orders_with_different_source_locations_use_one_explicit_recipient(db, admin_override):
+@pytest.mark.parametrize("admin", [False, True])
+def test_different_locations_require_an_explicit_location_override_even_with_a_recipient(db, admin):
     _, second = destination_orders(db, "3300")
     second.inflow_data = {**second.inflow_data, "shippingAddress": {"city": "Galveston"}}
     db.commit()
     draft = combined_plan(db)
-    draft.manual_address_override = admin_override
-    shipment = service(db, is_admin=admin_override).save_draft("order-1", draft, "staff")
+    draft.manual_address_override = admin
+    svc = service(db, is_admin=admin)
+    assert svc.workspace("order-1", draft.order_ids)["location_conflict"]
+    with pytest.raises(ValidationError, match="Different or missing"):
+        svc.save_draft("order-1", draft, "staff")
+    draft.location_override = True
+    if not admin:
+        with pytest.raises(ValidationError, match="Only an admin"):
+            svc.save_draft("order-1", draft, "staff")
+        assert db.query(Shipment).count() == 0
+        return
+    shipment = svc.save_draft("order-1", draft, "admin")
     assert shipment.draft["recipient"] == draft.recipient.model_dump()
     assert shipment.draft["computed_boxes"][0]["shipping_weight_lb"] == 9.375
     assert set(shipment.draft["order_ids"]) == {"order-1", "order-2"}
@@ -753,7 +763,7 @@ def test_regular_user_can_choose_saved_recipient_for_unmatched_individual_order(
     assert db.get(Order, order.id).recipient_name == "Different Order Requester"
 
 
-def test_source_address_change_does_not_retarget_an_explicit_batch_destination(db):
+def test_source_location_change_after_quote_stops_creation_without_retargeting(db):
     _, second = destination_orders(db)
     svc = service(db)
     shipment = svc.save_draft("order-1", combined_plan(db), "staff")
@@ -762,8 +772,10 @@ def test_source_address_change_does_not_retarget_an_explicit_batch_destination(d
     second.inflow_data = {**second.inflow_data, "shippingAddress": {"city": "Another City"}}
     second.recipient_name = "Different Source Requester"
     db.commit()
-    assert svc.create("order-1", shipment.revision, "staff").status == "created"
-    assert svc.carrier.build_request.call_args.args[0]["recipient"] == chosen
+    with pytest.raises(ValidationError, match="Different or missing"):
+        svc.create("order-1", shipment.revision, "staff")
+    svc.carrier.create_shipment.assert_not_called()
+    assert shipment.draft["recipient"] == chosen
 
 
 def test_combined_orders_still_require_saved_contact_or_admin_override(db):

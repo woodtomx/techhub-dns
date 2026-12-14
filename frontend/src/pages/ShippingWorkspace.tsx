@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link, useParams, useSearchParams } from "react-router-dom";
+import { Link, useLocation, useParams, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
 
 import { shippingApi } from "../api/shipping";
@@ -59,6 +59,10 @@ function PackingEditor({ data, orderId, refresh }: { data: Workspace; orderId: s
     const [confirm, setConfirm] = useState(false);
     const [selectedContact, setSelectedContact] = useState(shipment?.draft.contact_id ?? data.contact_id ?? "");
     const [manualOverride, setManualOverride] = useState(shipment?.draft.manual_address_override ?? false);
+    const location = useLocation();
+    const [approved, setApproved] = useState(() => !!shipment?.draft.location_override ||
+        (!shipment && location.state?.locationOverride === true));
+    const locationOverride = !!data.location_conflict && isAdmin && approved;
     const [contactSearch, setContactSearch] = useState("");
     const [contactFilter, setContactFilter] = useState("");
     const [selectedContactLabel, setSelectedContactLabel] = useState("");
@@ -81,6 +85,7 @@ function PackingEditor({ data, orderId, refresh }: { data: Workspace; orderId: s
     const unassigned = units.filter(unit => !assignments[unit.key]).length;
     const buildPlan = (): PackingPlan => ({
         order_ids: data.order_ids, recipient, service_type: shipment?.draft.service_type ?? "FEDEX_GROUND",
+        location_override: locationOverride,
         contact_id: selectedContact || null, manual_address_override: manualOverride,
         boxes: activeBoxes.map(box => {
             const counts = new Map<string, ShippingBox["items"][number]>();
@@ -151,10 +156,19 @@ function PackingEditor({ data, orderId, refresh }: { data: Workspace; orderId: s
         }
         setAssignments(current => ({ ...current, [unitKey]: value })); setDirty(true);
     };
+    if (editable && data.location_conflict && !locationOverride) {
+        return <section className="space-y-4">
+            <p role="alert">These orders have different or missing delivery locations. Pack them separately or ask an admin to approve one destination.</p>
+            <OriginalOrderDeliveryDetails orders={data.orders} />
+            {isAdmin && <Button onClick={() => { setApproved(true); setDirty(true); }}>Allow different locations (admin only)</Button>}
+        </section>;
+    }
     return <div className="space-y-6">
         <section className="rounded-xl border border-border p-4 text-sm">
             <strong>{data.orders.length} selected order(s)</strong>
             <p>{data.orders.map(order => order.order_number).join(" · ")}</p>
+            {editable && locationOverride && <p role="status" className="mt-2 font-medium">Location override on. Verify the shared destination before saving.</p>}
+            {!editable && shipment?.draft.location_override && <p>Admin location override used.</p>}
         </section>
         <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-4 text-sm">
             <strong>FedEx sandbox</strong> — test labels are not valid for real shipping.

@@ -38,6 +38,7 @@ export interface PackingPlan {
     recipient: Recipient;
     contact_id?: string | null;
     manual_address_override?: boolean;
+    location_override?: boolean;
     service_type: string;
     boxes: ShippingBox[];
     computed_boxes?: Array<ShippingBox & { product_weight_lb: number; shipping_weight_lb: number }>;
@@ -82,6 +83,7 @@ export interface ShippingOrderReference {
 }
 
 export interface ShippingQueueOrder extends ShippingOrderReference {
+    packing_location?: string | null;
     recipient_name: string | null;
     city: string;
     products: Array<{ product_id: string; name: string; quantity: number }>;
@@ -120,6 +122,7 @@ export interface ShipmentHistory {
 }
 
 export interface ShippingWorkspace {
+    location_conflict?: boolean;
     order_ids: string[];
     orders: ShippingOrderReference[];
     contact_id: string | null;

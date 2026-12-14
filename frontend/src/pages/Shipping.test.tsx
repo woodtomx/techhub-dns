@@ -8,10 +8,12 @@ import { shippingApi } from "../api/shipping";
 import type { ShippingQueue, ShippingQueueOrder, ShippingWorkspace } from "../api/shipping";
 import Shipping from "./Shipping";
 
+const auth = vi.hoisted(() => ({ isAdmin: false }));
+vi.mock("../contexts/AuthContext", () => ({ useAuth: () => auth }));
 vi.mock("../api/shipping", () => ({ shippingApi: { queue: vi.fn(), workspace: vi.fn(), releasePacking: vi.fn() } }));
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 const row = (id: string, number: string, city: string): ShippingQueueOrder => ({
-    id, order_number: number, city, recipient_name: "Example Requester",
+    id, order_number: number, city, packing_location: city.toLowerCase() || null, recipient_name: "Example Requester",
     products: [{ product_id: "laptop", name: "Laptop", quantity: 1 }],
     shipment_id: null, shipment_order_id: null, shipment_status: null, shipping_workflow_status: "work_area",
 });
@@ -23,7 +25,8 @@ const clients: QueryClient[] = [];
 function Destination() {
     const location = useLocation();
     const navigate = useNavigate();
-    return <><output aria-label="Prepared order batch">{location.pathname}{location.search}</output><button onClick={() => navigate(-1)}>Browser back</button></>;
+    return <><output aria-label="Prepared order batch">{location.pathname}{location.search}</output>
+        {location.state?.locationOverride && <span>Override requested</span>}<button onClick={() => navigate(-1)}>Browser back</button></>;
 }
 function openQueue(initial = "/shipping") {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
@@ -38,6 +41,7 @@ function openQueue(initial = "/shipping") {
 }
 beforeEach(() => {
     vi.resetAllMocks();
+    auth.isAdmin = false;
     vi.mocked(shippingApi.queue).mockResolvedValue({ orders: [first, second, reserved, empty] });
 });
 afterEach(() => { cleanup(); clients.splice(0).forEach(client => client.clear()); });
@@ -54,11 +58,47 @@ describe("Order-first shipping queue", () => {
         expect(screen.getByLabelText("Select TH-EMPTY")).toBeDisabled();
     });
 
-    it("starts one packing batch for selected orders from different source cities without choosing a contact", async () => {
+    it("blocks Houston while either Galveston order is selected, including bulk selection", async () => {
+        vi.mocked(shippingApi.queue).mockResolvedValue({ orders: [second, first, row("third", "TH201-P", "galveston")] });
+        const user = openQueue();
+        await screen.findByLabelText("Select TH000178");
+        expect(screen.queryByLabelText(/Allow different locations/)).not.toBeInTheDocument();
+        const bulk = screen.getByRole("button", { name: "Select shown orders" });
+        expect(bulk).toBeDisabled();
+        await user.click(screen.getByLabelText("Select TH000196-P"));
+        expect(screen.getByLabelText("Select TH000178")).toBeDisabled();
+        await user.click(bulk);
+        expect(screen.getByLabelText("Select TH201-P")).toBeChecked();
+        expect(screen.getByLabelText("Select TH000178")).not.toBeChecked();
+        await user.click(screen.getByRole("button", { name: "Clear selection" }));
+        expect(screen.getByLabelText("Select TH000178")).toBeEnabled();
+    });
+
+    it("filters a restored mixed selection and keeps different Dallas sites apart", async () => {
+        vi.mocked(shippingApi.queue).mockResolvedValue({ orders: [
+            { ...first, city: "Dallas", packing_location: "dallas 3300" },
+            { ...second, city: "Dallas", packing_location: "dallas 3302" },
+        ] });
+        openQueue("/shipping?orders=order-2,order-1");
+        expect(await screen.findByLabelText("Select TH000196-P")).toBeChecked();
+        expect(screen.getByLabelText("Select TH000178")).toBeDisabled();
+        expect(screen.getByRole("button", { name: "Pack 1 order" })).toBeEnabled();
+    });
+
+    it("lets an admin explicitly override locations for this batch only", async () => {
+        auth.isAdmin = true;
         const user = openQueue();
         await user.click(await screen.findByLabelText("Select TH000178"));
+        expect(screen.getByLabelText("Select TH000196-P")).toBeDisabled();
+        const override = screen.getByLabelText(/Allow different locations/);
+        await user.click(override);
+        await user.click(screen.getByLabelText("Select TH000196-P"));
+        await user.click(override);
+        expect(screen.getByLabelText("Select TH000196-P")).not.toBeChecked();
+        await user.click(override);
         await user.click(screen.getByLabelText("Select TH000196-P"));
         await user.click(screen.getByRole("button", { name: "Pack 2 orders together" }));
+        expect(screen.getByText("Override requested")).toBeInTheDocument();
         const url = new URL(screen.getByLabelText("Prepared order batch").textContent!, "http://example.test");
         expect(url.pathname).toBe("/shipping/orders/order-1");
         expect(url.searchParams.get("orders")).toBe("order-1,order-2");
@@ -66,6 +106,7 @@ describe("Order-first shipping queue", () => {
     });
 
     it("keeps selected orders while searching and selects only the shown orders", async () => {
+        vi.mocked(shippingApi.queue).mockResolvedValue({ orders: [row(first.id, first.order_number, "Galveston"), second] });
         const user = openQueue(); await screen.findByLabelText("Select TH000178");
         await user.type(screen.getByLabelText("Search order number"), "196");
         await user.click(screen.getByRole("button", { name: "Select shown orders" }));
@@ -87,7 +128,7 @@ describe("Order-first shipping queue", () => {
     });
 
     it("limits a bulk selection to fifty orders", async () => {
-        vi.mocked(shippingApi.queue).mockResolvedValue({ orders: Array.from({ length: 51 }, (_, i) => row(`id-${i}`, `TH-${i}`, "")) });
+        vi.mocked(shippingApi.queue).mockResolvedValue({ orders: Array.from({ length: 51 }, (_, i) => row(`id-${i}`, `TH-${i}`, "Dallas")) });
         const user = openQueue(); await screen.findByLabelText("Select TH-50");
         await user.click(screen.getByRole("button", { name: "Select shown orders" }));
         expect(screen.getByRole("button", { name: "Pack 50 orders together" })).toBeEnabled();
@@ -104,6 +145,7 @@ describe("Order-first shipping queue", () => {
 
 
 it("restores unsaved batch selection after browser Back and permits changing orders", async () => {
+    vi.mocked(shippingApi.queue).mockResolvedValue({ orders: [row(first.id, first.order_number, "Galveston"), second] });
     const user = openQueue();
     await user.click(await screen.findByLabelText("Select TH000178"));
     await user.click(screen.getByLabelText("Select TH000196-P"));
@@ -116,7 +158,8 @@ it("restores unsaved batch selection after browser Back and permits changing ord
     expect(screen.getByRole("button", { name: "Pack 1 order" })).toBeEnabled();
 });
 
-it("restores released order selection from the return URL", async () => {
+it("restores same-location released orders from the return URL", async () => {
+    vi.mocked(shippingApi.queue).mockResolvedValue({ orders: [row(first.id, first.order_number, "Galveston"), second] });
     openQueue("/shipping?orders=order-1,order-2");
     expect(await screen.findByLabelText("Select TH000178")).toBeChecked();
     expect(screen.getByLabelText("Select TH000196-P")).toBeChecked();
@@ -146,7 +189,7 @@ it("opens the entire packing plan from a member on the selection screen and canc
     expect(screen.getByLabelText("Select TH-RESERVED")).toBeDisabled();
 });
 
-it("clears the reviewed plan revision in place and selects all members alongside other selected orders", async () => {
+it("clears a plan and reselects its members without mixing in a different location", async () => {
     vi.mocked(shippingApi.queue).mockResolvedValue({ orders: [first, reserved, follower] });
     vi.mocked(shippingApi.workspace).mockResolvedValue(planWorkspace);
     vi.mocked(shippingApi.releasePacking).mockImplementation(async () => {
@@ -159,11 +202,12 @@ it("clears the reviewed plan revision in place and selects all members alongside
     await user.click(screen.getByRole("button", { name: "Clear packing plan", exact: true }));
     await waitFor(() => expect(shippingApi.releasePacking).toHaveBeenCalledWith("reserved", "saved-shipment", 7));
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
-    for (const number of ["TH000178", "TH-RESERVED", "TH-FOLLOWER"]) {
+    for (const number of ["TH-RESERVED", "TH-FOLLOWER"]) {
         expect(screen.getByLabelText(`Select ${number}`)).toBeEnabled();
         expect(screen.getByLabelText(`Select ${number}`)).toBeChecked();
     }
-    expect(screen.getByRole("button", { name: "Pack 3 orders together" })).toBeEnabled();
+    expect(screen.getByLabelText("Select TH000178")).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Pack 2 orders together" })).toBeEnabled();
 });
 
 it("refuses clearing if the reviewed plan changed or creation started", async () => {

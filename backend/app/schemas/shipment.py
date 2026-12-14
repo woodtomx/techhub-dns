@@ -51,6 +51,7 @@ class PackingDraft(ShippingSchema):
     recipient: ShipmentRecipient
     contact_id: str | None = Field(default=None, max_length=64)
     manual_address_override: bool = Field(default=False, strict=True)
+    location_override: bool = Field(default=False, strict=True)
     service_type: ServiceType = "FEDEX_GROUND"
     boxes: list[ShipmentBox] = Field(min_length=1, max_length=40)
 

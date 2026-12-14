@@ -1,0 +1,14 @@
+Restrict combined FedEx packing to matching locations with an audited admin override
+
+Use the first selected order to filter checkboxes, bulk selection, restored
+links and released plans. Ignore case and extra whitespace, keep separate
+Dallas sites distinct, and allow a single order with missing location data.
+
+Compare original order locations independently of the FedEx recipient.
+Require an explicit admin exception to mix locations, record it on save,
+and recheck permissions and approved locations at pricing and creation.
+Keep the existing one-off address control and shipment history independent.
+
+Document the selection and recovery workflow. Cover Galveston vs Houston,
+site numbers, changed orders, direct links and admin permissions with
+backend and frontend regression tests.
