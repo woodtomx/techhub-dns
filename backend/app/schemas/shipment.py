@@ -9,6 +9,14 @@ class ShippingSchema(BaseModel):
     model_config = ConfigDict(extra="forbid", allow_inf_nan=False, str_strip_whitespace=True)
 
 
+class ShippingListChange(ShippingSchema):
+    view: Literal["ready", "history"]
+    removed: bool = Field(strict=True)
+    shipment_id: str | None = Field(max_length=36)
+    expected_revision: int | None = Field(strict=True, gt=0)
+    expected_status: str | None = Field(max_length=30)
+
+
 class ProductWeightUpdate(ShippingSchema):
     name: str = Field(min_length=1, max_length=500)
     sku: str = Field(default="", max_length=255)

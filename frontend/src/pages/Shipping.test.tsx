@@ -10,7 +10,7 @@ import Shipping from "./Shipping";
 
 const auth = vi.hoisted(() => ({ isAdmin: false }));
 vi.mock("../contexts/AuthContext", () => ({ useAuth: () => auth }));
-vi.mock("../api/shipping", () => ({ shippingApi: { queue: vi.fn(), handoff: vi.fn(), workspace: vi.fn(), releasePacking: vi.fn() } }));
+vi.mock("../api/shipping", () => ({ shippingApi: { queue: vi.fn(), changeList: vi.fn(), handoff: vi.fn(), workspace: vi.fn(), releasePacking: vi.fn() } }));
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 const row = (id: string, number: string, city: string): ShippingQueueOrder => ({
     id, order_number: number, city, packing_location: city.toLowerCase() || null, recipient_name: "Example Requester",
@@ -121,7 +121,7 @@ describe("Order-first shipping queue", () => {
     it("drops a selection if another user reserves that order", async () => {
         const user = openQueue(); await user.click(await screen.findByLabelText("Select TH000178"));
         const next: ShippingQueue = { orders: [{ ...first, shipment_id: "other-shipment", shipment_order_id: first.id, shipment_status: "draft" }, second] };
-        await act(async () => { user.client.setQueryData(["shipping-queue"], next); });
+        await act(async () => { user.client.setQueryData(["shipping-queue", false], next); });
         await waitFor(() => expect(screen.getByLabelText("Select TH000178")).not.toBeChecked());
         expect(screen.getByLabelText("Select TH000178")).toBeDisabled();
         expect(screen.getByRole("button", { name: "Pack selected orders" })).toBeDisabled();
@@ -261,4 +261,44 @@ it("confirms all FedEx members once and posts one handoff without a sync step", 
     await user.click(screen.getByRole("button", { name: "Confirm handoff" }));
     expect(shippingApi.handoff).toHaveBeenCalledWith("order-1", "labelled", 3, ["order-1", "order-2"]);
     expect(shippingApi.handoff).toHaveBeenCalledTimes(1);
+});
+
+it("keeps list removal and removed orders out of the staff view", async () => {
+    openQueue();
+    await screen.findByLabelText("Select TH-EMPTY");
+    expect(screen.queryByRole("button", { name: /Remove from queue|Show removed/ })).toBeNull();
+});
+
+it("lets admins remove and restore a partial with labels and no remaining products", async () => {
+    auth.isAdmin = true;
+    const order = { ...reserved, order_number: "TH200-P", products: [], shipment_status: "created", shipment_revision: 3 };
+    let removed = false;
+    vi.mocked(shippingApi.queue).mockImplementation(async show => ({ orders: removed === show ? [order] : [] }));
+    vi.mocked(shippingApi.changeList).mockImplementation(async (_id, change) => { removed = change.removed; });
+    const user = openQueue();
+    const remove = await screen.findByRole("button", { name: "Remove from queue for TH200-P" });
+    await user.click(remove);
+    expect(screen.getByRole("dialog")).toHaveTextContent("TH200-P");
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(shippingApi.changeList).not.toHaveBeenCalled();
+    await user.click(remove);
+    await user.click(screen.getByRole("button", { name: "Remove from queue" }));
+    expect(shippingApi.changeList).toHaveBeenCalledWith("reserved", { view: "ready", removed: true,
+        shipment_id: "saved-shipment", expected_revision: 3, expected_status: "created" });
+    await screen.findByText(/No QA-ready orders/);
+    await user.click(screen.getByRole("button", { name: "Show removed" }));
+    await user.click(await screen.findByRole("button", { name: "Restore for TH200-P" }));
+    await user.click(screen.getByRole("button", { name: "Restore" }));
+    await screen.findByText("No removed orders.");
+    await user.click(screen.getByRole("button", { name: "Back to ready orders" }));
+    expect(await screen.findByLabelText("Select TH200-P")).toBeDisabled();
+    expect(shippingApi.handoff).not.toHaveBeenCalled();
+    expect(shippingApi.releasePacking).not.toHaveBeenCalled();
+});
+
+it("does not offer a partial handoff when a batch member is missing", async () => {
+    vi.mocked(shippingApi.queue).mockResolvedValue({ orders: [{ ...reserved, shipment_size: 2, shipment_status: "created", shipment_environment: "production" }] });
+    openQueue();
+    await screen.findByText(/Restore all orders/);
+    expect(screen.queryByRole("button", { name: "Mark Shipped" })).toBeNull();
 });

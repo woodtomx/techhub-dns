@@ -9,7 +9,7 @@ from pydantic import ValidationError as SchemaError
 from app.api.auth_middleware import is_current_user_admin, is_dev_auth_bypass_enabled, require_admin, require_auth
 from app.database import get_db
 from app.services.shipping_environment import LIVE_HOST, production_checkout, shipping_site_matches
-from app.schemas.shipment import PackingDraft, PackingRelease, ProductWeightUpdate, ShipmentCreate, ShipmentCreationRequest, ShipmentHandoff
+from app.schemas.shipment import PackingDraft, PackingRelease, ProductWeightUpdate, ShipmentCreate, ShipmentCreationRequest, ShipmentHandoff, ShippingListChange
 from app.services.shipment_service import ShipmentService
 from app.services.shipping_contacts import MAX_CSV_BYTES, import_fedex_contacts, saved_fedex_contacts
 from app.services.shipping_weights import MAX_WEIGHT_BYTES, weight_import
@@ -95,8 +95,21 @@ def workspace(order_id):
 @bp.get("/queue")
 @require_auth
 def shipping_queue():
+    removed = request.args.get("removed") == "1"
+    admin = removed and is_current_user_admin()
+    if removed and not admin:
+        return jsonify(error="Admin access required"), 403
     with get_db() as db:
-        return jsonify(ShipmentService(db).shipping_queue())
+        return jsonify(ShipmentService(db, is_admin=admin).shipping_queue(removed=removed))
+
+
+@bp.post("/lists/<item_id>")
+@require_admin
+def change_shipping_list(item_id):
+    change = parse(ShippingListChange)
+    with get_db() as db:
+        ShipmentService(db, is_admin=True).change_list(item_id, change, actor())
+        return jsonify(success=True)
 
 
 @bp.get("/history")
@@ -106,8 +119,13 @@ def shipment_history():
         page = int(request.args.get("page", "1"))
     except ValueError as exc:
         raise ValidationError("Use a positive page number") from exc
+    removed = request.args.get("removed") == "1"
+    admin = removed and is_current_user_admin()
+    if removed and not admin:
+        return jsonify(error="Admin access required"), 403
     with get_db() as db:
-        return jsonify(ShipmentService(db).history(page, request.args.get("search", "")))
+        return jsonify(ShipmentService(db, is_admin=admin).history(
+            page, request.args.get("search", ""), removed=removed))
 
 
 @bp.get("/orders/<order_id>/contacts")

@@ -37,6 +37,16 @@ Creating or reprinting a label leaves inFlow unchanged. Confirming handoff recor
 
 For a partial order, verify the specific leg and its unshipped picks. Leave the remaining units on the original order. Stop if the serials or quantities disagree.
 
+## Removing a stale entry
+
+Admins can remove an entry from either Shipping list. The change applies to everyone using that site.
+
+- In **Ready orders**, choose **Remove from queue** and confirm the order number. This works for a partial order with labels and no remaining products. Other orders in the shipment stay listed. Restore any missing members before recording a combined handoff.
+- In **Shipment history**, choose **Remove from history**. Review all the order numbers in the shipment before confirming. This leaves the ready queue unchanged. If someone creates labels for a previously hidden packing plan, the shipment returns to history.
+- To undo a removal, open the same tab, select **Show removed**, find the entry and choose **Restore**.
+
+Removal only changes list visibility. It keeps the original order, tracking numbers, labels, documents and print jobs. It does not clear a packing plan, mark an order shipped, cancel a FedEx shipment or update inFlow.
+
 ## Shipment history
 
 Open **Shipping → Shipment history** and search by order number or master tracking. Choose **Open shipment / labels** and locate the box.

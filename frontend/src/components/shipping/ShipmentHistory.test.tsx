@@ -8,16 +8,16 @@ import { shippingApi } from "../../api/shipping";
 import type { ShipmentHistory as History } from "../../api/shipping";
 import { ShipmentHistory } from "./ShipmentHistory";
 
-vi.mock("../../api/shipping", () => ({ shippingApi: { history: vi.fn() } }));
+vi.mock("../../api/shipping", () => ({ shippingApi: { history: vi.fn(), changeList: vi.fn() } }));
 const data: History = { page: 1, page_size: 25, total: 26, shipments: [{
-    id: "shipment", order_id: "primary", orders: [{ id: "primary", order_number: "TH-EX-1" }, { id: "member", order_number: "TH-EX-2" }],
+    revision: 4, id: "shipment", order_id: "primary", orders: [{ id: "primary", order_number: "TH-EX-1" }, { id: "member", order_number: "TH-EX-2" }],
     status: "created", environment: "sandbox", created_at: "2026-12-02T15:00:00Z", updated_at: "2026-12-02T15:00:00Z",
     recipient_name: "Example Receiver", city: "Galveston", state: "TX", service_type: "FEDEX_GROUND", estimated_cost: "12.34", currency: "USD", package_count: 2, master_tracking_number: "MOCK-TRACKING",
 }] };
 const clients: QueryClient[] = [];
-function open() {
+function open(isAdmin = false) {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } }); clients.push(client);
-    render(<QueryClientProvider client={client}><MemoryRouter><ShipmentHistory /></MemoryRouter></QueryClientProvider>);
+    render(<QueryClientProvider client={client}><MemoryRouter><ShipmentHistory isAdmin={isAdmin} /></MemoryRouter></QueryClientProvider>);
     const user = userEvent.setup();
     return { click: (...args: Parameters<typeof user.click>) => act(async () => { await user.click(...args); }),
         type: (...args: Parameters<typeof user.type>) => act(async () => { await user.type(...args); }) };
@@ -35,9 +35,9 @@ it("shows one row per batch with tracking, quote and reopen link", async () => {
 it("paginates and resets to the first page when searching", async () => {
     const user = open(); await screen.findByText("TH-EX-1 · TH-EX-2");
     await user.click(screen.getByRole("button", { name: "Next shipments" }));
-    await waitFor(() => expect(shippingApi.history).toHaveBeenCalledWith(2, ""));
+    await waitFor(() => expect(shippingApi.history).toHaveBeenCalledWith(2, "", false));
     await user.type(screen.getByLabelText("Search shipment history"), "TH-EX-2");
-    await waitFor(() => expect(shippingApi.history).toHaveBeenCalledWith(1, "TH-EX-2"));
+    await waitFor(() => expect(shippingApi.history).toHaveBeenCalledWith(1, "TH-EX-2", false));
 });
 
 it("offers retry and an empty state", async () => {
@@ -52,4 +52,29 @@ it("calls an unfinished shipment a packing plan", async () => {
     open(); await screen.findByText("Packing plan", { exact: true });
     expect(screen.getByRole("link", { name: "Continue packing" })).toBeInTheDocument();
     expect(screen.queryByText(/draft/i)).not.toBeInTheDocument();
+});
+
+it("hides history removal and restore controls from staff", async () => {
+    open();
+    await screen.findByText("MOCK-TRACKING");
+    expect(screen.queryByRole("button", { name: /Remove from history|Show removed/ })).toBeNull();
+});
+
+it("confirms all members of a history row and restores it independently", async () => {
+    let removed = false;
+    vi.mocked(shippingApi.history).mockImplementation(async (_page, _search, show) =>
+        removed === show ? data : { ...data, total: 0, shipments: [] });
+    vi.mocked(shippingApi.changeList).mockImplementation(async (_id, change) => { removed = change.removed; });
+    const user = open(true);
+    await user.click(await screen.findByRole("button", { name: /Remove from history for TH-EX-1/ }));
+    expect(screen.getByRole("dialog")).toHaveTextContent("TH-EX-1 · TH-EX-2");
+    await user.click(screen.getByRole("button", { name: "Remove from history" }));
+    expect(shippingApi.changeList).toHaveBeenCalledWith("shipment", { view: "history", removed: true,
+        shipment_id: "shipment", expected_revision: 4, expected_status: "created" });
+    await screen.findByText("No saved shipments yet.");
+    await user.click(screen.getByRole("button", { name: "Show removed" }));
+    await user.click(await screen.findByRole("button", { name: /Restore for TH-EX-1/ }));
+    await user.click(screen.getByRole("button", { name: "Restore" }));
+    await screen.findByText("No removed shipments.");
+    expect(shippingApi.changeList).toHaveBeenLastCalledWith("shipment", expect.objectContaining({ removed: false }));
 });

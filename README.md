@@ -98,7 +98,7 @@ For an undeliverable order, use the run's recall action and enter the reason. Re
 3. Create the labels and check each box. At carrier handoff, choose **Ready orders → Mark Shipped** on any member of the production shipment. Confirm the full list once.
 4. In **Shipment history**, verify tracking and the inFlow result for each order. **Delivered** records handoff to the carrier.
 
-See [FedEx shipping](docs/fedex-shipping.md) for packing, reprints and recovery. Both sites run the same code and use the [same FedEx setting names](docs/setup/fedex.md). The backend uses `FEDEX_ENVIRONMENT=sandbox` by default. Set `FEDEX_ENVIRONMENT=production` with the live credentials only on the production site.
+Admins can remove stale entries from **Ready orders** or **Shipment history** independently. Use **Show removed** on the same tab to restore an entry. See [FedEx shipping](docs/fedex-shipping.md) for packing, reprints and recovery. Both sites run the same code and use the [same FedEx setting names](docs/setup/fedex.md). The backend uses `FEDEX_ENVIRONMENT=sandbox` by default. Set `FEDEX_ENVIRONMENT=production` with the live credentials only on the production site.
 
 ### Use the Catalog Tools
 

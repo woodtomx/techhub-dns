@@ -11,6 +11,7 @@ import { Button } from "../components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "../components/ui/dialog";
 import { Input } from "../components/ui/input";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "../components/ui/tabs";
+import { ShippingListAction } from "../components/shipping/ShippingListAction";
 import { ShipmentHistory } from "../components/shipping/ShipmentHistory";
 import { ClearPackingPlanDialog } from "../components/shipping/ClearPackingPlanDialog";
 import { OriginalOrderDeliveryDetails } from "../components/shipping/OriginalOrderDeliveryDetails";
@@ -34,9 +35,11 @@ export default function Shipping() {
     const [planToClear, setPlanToClear] = useState<ShippingQueueOrder | null>(null);
     const [search, setSearch] = useState(params.get("search") ?? "");
     const [selected, setSelected] = useState<string[]>(() => [...new Set((params.get("orders") ?? "").split(",").filter(Boolean))].slice(0, 50));
-    const query = useQuery({ queryKey: ["shipping-queue"], queryFn: shippingApi.queue, refetchInterval: 10000, enabled: tab === "ready" });
+    const [showRemoved, setShowRemoved] = useState(false);
+    const removed = isAdmin && showRemoved;
+    const query = useQuery({ queryKey: ["shipping-queue", removed], queryFn: () => shippingApi.queue(removed), refetchInterval: 10000, enabled: tab === "ready" });
     const orders = query.data?.orders ?? [];
-    const available = orders.filter(selectable);
+    const available = removed ? [] : orders.filter(selectable);
     const byId = new Map(available.map(order => [order.id, order]));
     const requested = selected.map(id => byId.get(id)).filter((order): order is ShippingQueueOrder => !!order);
     const first = requested[0];
@@ -123,12 +126,27 @@ export default function Shipping() {
                     </DialogFooter>
                 </DialogContent>
             </Dialog>
-            <TabsList aria-label="Shipping views"><TabsTrigger value="ready">Ready orders</TabsTrigger><TabsTrigger value="history">Shipment history</TabsTrigger></TabsList>
-            <TabsContent value="history"><ShipmentHistory /></TabsContent>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+                <TabsList aria-label="Shipping views"><TabsTrigger value="ready">Ready orders</TabsTrigger><TabsTrigger value="history">Shipment history</TabsTrigger></TabsList>
+                {isAdmin && tab === "ready" && <Button variant="outline" onClick={() => { setShowRemoved(!removed); setSearch(""); }}>
+                    {removed ? "Back to ready orders" : "Show removed"}
+                </Button>}
+            </div>
+            <TabsContent value="history"><ShipmentHistory isAdmin={isAdmin} /></TabsContent>
             <TabsContent value="ready" className="space-y-6">
         {query.isPending && <p>Loading shipping queue…</p>}
         {query.isError && <p role="alert">Could not load the shipping queue. <Button onClick={() => void query.refetch()}>Retry</Button></p>}
-        {query.data && <>
+        {query.data && removed && <section className="rounded-xl border border-border bg-card p-5 space-y-4">
+            <h2 className="text-lg font-semibold">Removed orders ({orders.length})</h2>
+            <Input aria-label="Search removed orders" placeholder="Find an order number…" className="max-w-sm"
+                value={search} onChange={e => setSearch(e.target.value)} />
+            {!visible.length && <p>{search ? "No matching orders." : "No removed orders."}</p>}
+            {visible.map(order => <div key={order.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border p-4">
+                <span><strong>{order.order_number}</strong> · {order.city || order.recipient_name || "Location unknown"}</span>
+                <ShippingListAction view="ready" row={order} removed />
+            </div>)}
+        </section>}
+        {query.data && !removed && <>
             <section className="rounded-xl border border-border bg-card p-5 space-y-4">
                 <div className="flex flex-wrap items-center justify-between gap-3"><h2 className="text-lg font-semibold">Select orders ({orders.length})</h2>
                     <span className="text-sm text-muted-foreground">{selectedIds.length} / 50 selected</span></div>
@@ -160,8 +178,12 @@ export default function Shipping() {
                         {!order.shipment_id ?
                             <Button size="sm" variant="outline" disabled={handoff.isPending} onClick={() => handoff.mutate(order.id)}>Mark Shipped</Button>
                             : order.shipment_status === "created" && order.shipment_environment === "production" &&
-                            <Button size="sm" variant="outline" disabled={fedexHandoff.isPending}
-                                onClick={() => setBatch(orders.filter(row => row.shipment_id === order.shipment_id))}>Mark Shipped</Button>}
+                            ((order.shipment_size ?? 1) > orders.filter(row => row.shipment_id === order.shipment_id).length
+                                ? <span className="text-sm">Restore all orders in this shipment before handoff.</span>
+                                : <Button size="sm" variant="outline" disabled={fedexHandoff.isPending}
+                                    onClick={() => setBatch(orders.filter(row => row.shipment_id === order.shipment_id))}>Mark Shipped</Button>)}
+                        {isAdmin && <ShippingListAction view="ready" row={order} removed={false}
+                            onChanged={() => setSelected(current => current.filter(id => id !== order.id))} />}
                     </div>
                 </div>)}
             </section>

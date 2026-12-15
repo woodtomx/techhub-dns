@@ -92,6 +92,7 @@ export interface ShippingQueueOrder extends ShippingOrderReference {
     shipment_order_id: string | null;
     shipment_status: string | null;
     shipment_revision?: number | null;
+    shipment_size?: number | null;
     shipment_environment?: string | null;
     shipping_workflow_status: string | null;
 }
@@ -99,7 +100,16 @@ export interface ShippingQueue {
     orders: ShippingQueueOrder[];
 }
 
+export interface ShippingListChange {
+    view: "ready" | "history";
+    removed: boolean;
+    shipment_id: string | null;
+    expected_revision: number | null;
+    expected_status: string | null;
+}
+
 export interface ShipmentHistoryRow {
+    revision: number;
     id: string;
     order_id: string;
     orders: ShippingOrderReference[];
@@ -179,15 +189,19 @@ export const shippingApi = {
         body.append("rows", JSON.stringify(rows));
         return (await apiClient.post("/shipping/products/weights/apply", body, weightUpload)).data;
     },
-    history: async (page = 1, search = ""): Promise<ShipmentHistory> =>
-        (await apiClient.get("/shipping/history", { params: { page, search } })).data,
+    changeList: async (itemId: string, change: ShippingListChange): Promise<void> => {
+        await apiClient.post(`/shipping/lists/${itemId}`, change);
+    },
+    history: async (page = 1, search = "", removed = false): Promise<ShipmentHistory> =>
+        (await apiClient.get("/shipping/history", { params: { page, search, removed: removed ? 1 : undefined } })).data,
     releasePacking: async (orderId: string, shipmentId: string, revision: number): Promise<{ order_ids: string[] }> =>
         (await apiClient.post(`/shipping/orders/${orderId}/packing/release`, { shipment_id: shipmentId, expected_revision: revision })).data,
     handoff: async (orderId: string, shipmentId: string, revision: number, orderIds: string[]): Promise<Shipment> =>
         (await apiClient.post(`/shipping/orders/${orderId}/handoff`, {
             shipment_id: shipmentId, expected_revision: revision, order_ids: orderIds,
         }, { timeout: 100000 })).data,
-    queue: async (): Promise<ShippingQueue> => (await apiClient.get("/shipping/queue")).data,
+    queue: async (removed = false): Promise<ShippingQueue> =>
+        (await apiClient.get("/shipping/queue", { params: { removed: removed ? 1 : undefined } })).data,
     workspace: async (orderId: string, orders = "", contact = ""): Promise<ShippingWorkspace> =>
         (await apiClient.get(`/shipping/orders/${orderId}`, { params: { orders, contact } })).data,
     contacts: async (orderId: string, search = ""): Promise<ShippingContact[]> => (await apiClient.get<{ contacts: ShippingContact[] }>(`/shipping/orders/${orderId}/contacts`, { params: { search } })).data.contacts,

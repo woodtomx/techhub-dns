@@ -8,7 +8,7 @@ from decimal import Decimal, ROUND_UP
 
 import httpx
 from pydantic import ValidationError as SchemaError
-from sqlalchemy import or_
+from sqlalchemy import exists, literal, or_
 from sqlalchemy.exc import IntegrityError
 
 from app.config import settings
@@ -18,7 +18,8 @@ from app.models.print_job import PrintJob, PrintJobStatus
 from app.models.shipment import Shipment, ShippingProduct
 from app.models.shipment_order import ShipmentOrder
 from app.models.shipping_contact import ShippingContact
-from app.schemas.shipment import PackingDraft, ProductWeightUpdate, ShipmentRecipient
+from app.models.system_setting import SystemSetting
+from app.schemas.shipment import PackingDraft, ProductWeightUpdate, ShipmentRecipient, ShippingListChange
 from app.services.audit_service import AuditService
 from app.services.fedex_inflow import prepare_sync, sync_created
 from app.services.fedex_service import FedExRejected, FedExService, shipping_date
@@ -132,9 +133,54 @@ class ShipmentService:
             raise ValidationError("Different or missing order locations. Pack separately or ask an admin to override.")
         return orders
 
-    def shipping_queue(self) -> dict:
-        orders = self.db.query(Order).filter(Order.status == "shipping", Order.qa_completed_at.isnot(None),
-                    Order.qa_method == "Shipping", Order.hidden_from_ops.is_(False)).order_by(Order.inflow_order_id).all()
+    def _list_filter(self, view, identifier, removed):
+        if removed and not self.is_admin:
+            raise ValidationError("Only admins can view removed shipping entries")
+        # Match a single indexed key per row. Apply before counting or paging history.
+        marker = exists().where(SystemSetting.key == literal(f"shipping.removed.{view}.") + identifier)
+        return marker if removed else ~marker
+
+    def change_list(self, item_id: str, change: ShippingListChange, actor: str) -> None:
+        """Change only Shipping visibility. Keep all order, label and handoff data intact."""
+        if not self.is_admin:
+            raise ValidationError("Only admins can remove or restore shipping entries")
+        if change.view == "ready":
+            order = self.db.query(Order).filter_by(id=item_id).populate_existing().with_for_update().first()
+            if not order:
+                raise NotFoundError("Order", item_id)
+            self.order(order.id, ready=True)
+            item_id = order.id
+            shipment = self.get(item_id)
+        else:
+            shipment = self.db.query(Shipment).filter_by(id=item_id).populate_existing().with_for_update().first()
+            if not shipment:
+                raise NotFoundError("Shipment", item_id)
+            item_id = shipment.id
+        actual = (shipment.id, shipment.revision, shipment.status) if shipment else (None, None, None)
+        if actual != (change.shipment_id, change.expected_revision, change.expected_status):
+            raise ConflictError("The shipment changed. Refresh Shipping and try again.")
+        key = f"shipping.removed.{change.view}.{item_id}"
+        marker = self.db.query(SystemSetting).filter_by(key=key).with_for_update().first()
+        if bool(marker) == change.removed:
+            raise ConflictError("This entry already changed. Refresh Shipping.")
+        if change.removed:
+            self.db.add(SystemSetting(key=key, value="true", updated_by=actor))
+        else:
+            self.db.delete(marker)
+        action = "removed" if change.removed else "restored"
+        AuditService(self.db).log_action(
+            "order" if change.view == "ready" else "shipment", item_id,
+            f"shipping_{change.view}_{action}", actor, user_role="admin",
+            audit_metadata=change.model_dump(),
+        )
+        self.db.commit()
+
+    def shipping_queue(self, *, removed: bool = False) -> dict:
+        orders = self.db.query(Order).filter(
+            Order.status == "shipping", Order.qa_completed_at.isnot(None),
+            Order.qa_method == "Shipping", Order.hidden_from_ops.is_(False),
+            self._list_filter("ready", Order.id, removed),
+        ).order_by(Order.inflow_order_id).all()
         products = {product.product_id: product for product in self.db.query(ShippingProduct).all()}
         rows = []
         for order in orders:
@@ -148,6 +194,7 @@ class ShipmentService:
                 "products": shipping_items(order, products), "shipment_id": shipment.id if shipment else None,
                 "shipment_order_id": shipment.order_id if shipment else None,
                 "shipment_status": shipment.status if shipment else None,
+                "shipment_size": len(shipment.draft.get("order_ids") or [order.id]) if shipment else None,
                 "shipment_revision": shipment.revision if shipment else None,
                 "shipment_environment": shipment.environment if shipment else None,
                 "shipping_workflow_status": order.shipping_workflow_status})
@@ -155,11 +202,11 @@ class ShipmentService:
         # New clients use the flat orders list and choose a shipment recipient explicitly.
         return {"orders": rows, "cities": [], "unmatched": rows}
 
-    def history(self, page: int = 1, search: str = "") -> dict:
+    def history(self, page: int = 1, search: str = "", *, removed: bool = False) -> dict:
         """Read saved shipments after orders leave the ready queue; never call a carrier."""
         if not 1 <= page <= 1_000_000 or len(search) > 100:
             raise ValidationError("Use a positive page number and search up to 100 characters")
-        query = self.db.query(Shipment)
+        query = self.db.query(Shipment).filter(self._list_filter("history", Shipment.id, removed))
         term = search.strip()
         if term:
             matching_orders = self.db.query(Order.id).filter(Order.inflow_order_id.icontains(term, autoescape=True))
@@ -182,7 +229,7 @@ class ShipmentService:
             options = (draft.get("rate_quote") or {}).get("options") or []
             rate = options[0] if len(options) == 1 else {}
             rows.append({
-                "id": shipment.id, "order_id": shipment.order_id,
+                "id": shipment.id, "order_id": shipment.order_id, "revision": shipment.revision,
                 "orders": [{"id": identifier, "order_number": numbers.get(identifier, identifier)} for identifier in ids_by_shipment[shipment.id]],
                 "status": shipment.status, "environment": shipment.environment,
                 "created_at": to_utc_iso_z(shipment.created_at), "updated_at": to_utc_iso_z(shipment.updated_at),
@@ -555,6 +602,7 @@ class ShipmentService:
         ).update({"status": "releasing", "revision": Shipment.revision + 1}, synchronize_session=False)
         if not claimed:
             raise ConflictError("Packing changed or shipment creation started; reload")
+        self.db.query(SystemSetting).filter_by(key=f"shipping.removed.history.{shipment_id}").delete()
         self.db.query(ShipmentOrder).filter_by(shipment_id=shipment_id).delete(synchronize_session=False)
         self.db.delete(shipment)
         for identifier in order_ids:
@@ -608,6 +656,8 @@ class ShipmentService:
         }, synchronize_session=False)
         if not updated:
             raise ConflictError("Packing changed or creation has already started; reload")
+        # Removing a packing plan from history must never conceal new label activity.
+        self.db.query(SystemSetting).filter_by(key=f"shipping.removed.history.{shipment.id}").delete()
         AuditService(self.db).log_order_action(order_id, "fedex_creation_started", actor,
             audit_metadata={"shipment_id": shipment.id, "environment": self.carrier.environment,
                             "service_type": rate["service_type"], "default_service": default["service_type"],
