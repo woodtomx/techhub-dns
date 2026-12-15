@@ -162,6 +162,7 @@ def create_shipment(order_id):
         service = ShipmentService(db, is_admin=is_current_user_admin())
         return jsonify(service.serialize(service.create(
             order_id, payload.expected_revision, actor(), confirm_high_shipping_cost=payload.confirm_high_shipping_cost,
+            service_override=payload.service_override,
             confirmed_production_shipment_id=payload.confirmed_production_shipment_id), db))
 
 

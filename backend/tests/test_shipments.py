@@ -807,3 +807,53 @@ def test_detailed_setup_missing_fields_are_only_exposed_to_admins(db):
     admin = service(db, is_admin=True)
     admin.carrier.config_status.return_value = regular.carrier.config_status.return_value
     assert admin.workspace("order-1")["config"]["missing"] == ["fedex_client_id", "fedex_client_secret"]
+
+
+def test_admin_can_upgrade_staff_quote_with_cost_confirmation_and_history(db):
+    staff = service(db)
+    staff.carrier.rates.return_value.append({"service_type": "PRIORITY_OVERNIGHT", "name": "Priority Overnight",
+                                           "amount": "115.25", "currency": "USD"})
+    saved = staff.save_draft("order-1", plan(), "staff")
+    quoted = staff.quote_rates("order-1", saved.revision, "staff")
+    assert "alternatives" not in staff.serialize(quoted)["draft"]["rate_quote"]
+    admin = service(db, is_admin=True)
+    assert [r["service_type"] for r in admin.serialize(quoted)["draft"]["rate_quote"]["alternatives"]] == [
+        "FEDEX_2_DAY", "PRIORITY_OVERNIGHT"]
+    with pytest.raises(ValidationError, match="Only an admin"):
+        staff.create("order-1", quoted.revision, "staff", service_override="PRIORITY_OVERNIGHT", confirm_high_shipping_cost=True)
+    with pytest.raises(ValidationError, match="115.25"):
+        admin.create("order-1", quoted.revision, "admin", service_override="PRIORITY_OVERNIGHT")
+    admin.carrier.create_shipment.assert_not_called()
+    staff.carrier.create_shipment.assert_not_called()
+    result = admin.create("order-1", quoted.revision, "admin", service_override="PRIORITY_OVERNIGHT", confirm_high_shipping_cost=True)
+    assert result.status == "created"
+    assert admin.carrier.build_request.call_args.args[0]["service_type"] == "PRIORITY_OVERNIGHT"
+    assert "alternatives" not in result.draft["rate_quote"]
+    row = admin.history()["shipments"][0]
+    assert (row["service_type"], row["estimated_cost"]) == ("PRIORITY_OVERNIGHT", "115.25")
+
+
+def test_admin_cannot_reuse_an_old_or_unquoted_service(db):
+    svc = service(db, is_admin=True)
+    saved = svc.save_draft("order-1", plan(), "admin")
+    first = svc.quote_rates("order-1", saved.revision, "admin").revision
+    svc.carrier.rates.return_value = svc.carrier.rates.return_value[:1]
+    current = svc.quote_rates("order-1", first, "admin")
+    with pytest.raises(ConflictError):
+        svc.create("order-1", first, "admin", service_override="FEDEX_2_DAY")
+    with pytest.raises(ValidationError, match="current FedEx quote"):
+        svc.create("order-1", current.revision, "admin", service_override="FEDEX_2_DAY")
+    svc.carrier.create_shipment.assert_not_called()
+
+
+def test_rejected_upgrade_does_not_become_the_staff_default(db):
+    svc = service(db, is_admin=True)
+    saved = svc.save_draft("order-1", plan(), "admin")
+    quoted = svc.quote_rates("order-1", saved.revision, "admin")
+    svc.carrier.create_shipment.side_effect = FedExRejected("Service unavailable")
+    rejected = svc.create("order-1", quoted.revision, "admin", service_override="FEDEX_2_DAY")
+    assert rejected.status == "rejected"
+    assert rejected.draft["service_type"] == "FEDEX_GROUND"
+    staff = service(db)
+    staff.create("order-1", rejected.revision, "staff")
+    assert staff.carrier.build_request.call_args.args[0]["service_type"] == "FEDEX_GROUND"

@@ -242,7 +242,7 @@ it("creates a sandbox label without a test sync option even for admins", async (
     await user.click(await screen.findByRole("button", { name: "Create FedEx sandbox shipment & print labels" }));
     expect(screen.queryByRole("checkbox", { name: /Sync test orders to inFlow/ })).toBeNull();
     await user.click(screen.getByRole("button", { name: "Create test shipment" }));
-    expect(shippingApi.create).toHaveBeenCalledWith("order-1", 7, false);
+    expect(shippingApi.create).toHaveBeenCalledWith("order-1", 7, false, undefined, undefined);
 });
 
 it("retries only inFlow when FedEx has already created the labels", async () => {
@@ -366,5 +366,47 @@ it.each([false, true])("requires server permission and confirmation for a live s
     expect(screen.getByText("Hey, are you sure?")).toBeInTheDocument();
     expect(within(screen.getByRole("dialog")).getByText(/FedEx charges the account when it scans each package label/)).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Create FedEx labels" }));
-    expect(shippingApi.create).toHaveBeenCalledWith("order-1", 7, true, "saved-draft");
+    expect(shippingApi.create).toHaveBeenCalledWith("order-1", 7, true, "saved-draft", undefined);
+});
+
+function workspaceWithOvernight(): Workspace {
+    const saved = savedWorkspace();
+    saved.shipment!.draft.rate_quote = {
+        options: [{ service_type: "FEDEX_GROUND", name: "Ground", amount: "9.00", currency: "USD" }],
+        alternatives: [{ service_type: "PRIORITY_OVERNIGHT", name: "Priority Overnight", amount: "121.50", currency: "USD" }],
+        quoted_at: "", expires_at: "2099-01-01T00:00:00Z", ship_date: "", environment: "sandbox",
+    };
+    return saved;
+}
+
+it("only shows the cheapest rate to staff even if cached alternatives exist", async () => {
+    vi.mocked(shippingApi.workspace).mockResolvedValue(workspaceWithOvernight());
+    openWorkspace();
+    expect(await screen.findByText("$9.00")).toBeInTheDocument();
+    expect(screen.queryByLabelText(/Override FedEx service/)).toBeNull();
+    expect(screen.queryByText(/Priority Overnight/)).toBeNull();
+});
+
+it("lets admins reset or confirm an overnight quote with its own price warning", async () => {
+    auth.isAdmin = true;
+    vi.mocked(shippingApi.workspace).mockResolvedValue(workspaceWithOvernight());
+    vi.mocked(shippingApi.create).mockResolvedValue(savedWorkspace("created").shipment!);
+    const user = openWorkspace();
+    const toggle = await screen.findByLabelText(/Override FedEx service/);
+    const select = () => screen.getByRole("combobox", { name: "FedEx service" });
+    await user.click(toggle);
+    expect(select()).toHaveDisplayValue(/Ground.*9.00.*lowest rate/);
+    await user.selectOptions(select(), "PRIORITY_OVERNIGHT");
+    await user.click(toggle);
+    expect(screen.getByText("$9.00")).toBeInTheDocument();
+    await user.click(toggle);
+    await user.selectOptions(select(), "PRIORITY_OVERNIGHT");
+    expect(select()).toHaveDisplayValue(/Priority Overnight.*121.50/);
+    await user.click(screen.getByRole("button", { name: "Create FedEx sandbox shipment & print labels" }));
+    const dialog = screen.getByRole("dialog");
+    expect(dialog).toHaveTextContent("Hey, are you sure?");
+    expect(dialog).toHaveTextContent("Priority Overnight (estimated $121.50)");
+    expect(shippingApi.create).not.toHaveBeenCalled();
+    await user.click(within(dialog).getByRole("button", { name: "Yes, create shipment" }));
+    expect(shippingApi.create).toHaveBeenCalledWith("order-1", 7, true, undefined, "PRIORITY_OVERNIGHT");
 });

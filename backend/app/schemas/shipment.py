@@ -62,6 +62,7 @@ class ShipmentCreate(ShippingSchema):
 
 
 class ShipmentCreationRequest(ShipmentCreate):
+    service_override: ServiceType | None = None
     confirm_high_shipping_cost: bool = Field(default=False, strict=True)
     confirmed_production_shipment_id: str | None = Field(default=None, min_length=1, max_length=36)
 

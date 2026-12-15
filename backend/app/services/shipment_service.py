@@ -194,8 +194,7 @@ class ShipmentService:
             })
         return {"shipments": rows, "page": page, "page_size": 25, "total": total}
 
-    @staticmethod
-    def serialize(shipment: Shipment | None, db=None) -> dict | None:
+    def serialize(self, shipment: Shipment | None, db=None) -> dict | None:
         if not shipment:
             return None
         draft = dict(shipment.draft)
@@ -204,8 +203,11 @@ class ShipmentService:
         if not sync and shipment.status == "created" and db is not None:
             # Saved labels can preview the mapping without being recreated.
             sync = prepare_sync(db, shipment)
-        if (draft.get("rate_quote") or {}).get("policy") != "cheapest_only":
+        quote = draft.get("rate_quote") or {}
+        if quote.get("policy") not in {"cheapest_only", "admin_selected"}:
             draft.pop("rate_quote", None)
+        elif not self.is_admin:
+            draft["rate_quote"] = {k: v for k, v in quote.items() if k != "alternatives"}
         jobs = db.query(PrintJob).filter(PrintJob.file_path.like(f"fedex://{shipment.id}/%" )).all() if db is not None else []
         return {
             "id": shipment.id, "status": shipment.status, "revision": shipment.revision,
@@ -436,9 +438,9 @@ class ShipmentService:
         options = self.carrier.rates(draft, boxes)
         if not options:
             raise ValidationError("FedEx returned no eligible prices; refresh before creating the shipment")
-        cheapest = min(options, key=lambda option: (Decimal(option["amount"]), option["service_type"]))
+        cheapest, *alternatives = sorted(options, key=lambda option: (Decimal(option["amount"]), option["service_type"]))
         now = datetime.utcnow()
-        quote = {"options": [cheapest], "policy": "cheapest_only", "quoted_at": to_utc_iso_z(now), "expires_at": to_utc_iso_z(now + timedelta(minutes=15)),
+        quote = {"options": [cheapest], "alternatives": alternatives, "policy": "cheapest_only", "quoted_at": to_utc_iso_z(now), "expires_at": to_utc_iso_z(now + timedelta(minutes=15)),
                  "ship_date": shipping_date(), "environment": self.carrier.environment}
         updated = self.db.query(Shipment).filter(Shipment.id == shipment_id, Shipment.revision == revision,
                                                 Shipment.status.in_(("draft", "rejected"))).update({
@@ -563,7 +565,9 @@ class ShipmentService:
         return order_ids
 
     def create(self, order_id: str, revision: int, actor: str, *, confirm_high_shipping_cost: bool = False,
-               confirmed_production_shipment_id: str | None = None) -> Shipment:
+               confirmed_production_shipment_id: str | None = None, service_override: str | None = None) -> Shipment:
+        if service_override is not None and not self.is_admin:
+            raise ValidationError("Only an admin can override the FedEx service")
         order = self.order(order_id, ready=True)
         shipment = self.get(order_id)
         if shipment is None:
@@ -575,29 +579,48 @@ class ShipmentService:
         if shipment.status not in {"draft", "rejected"}:
             return shipment  # Browser retries never create a duplicate shipment.
         boxes = self.reviewed_boxes(order, shipment, revision)
-        rate = self.checked_rate(shipment)
-        if shipment.draft["rate_quote"].get("environment") != self.carrier.environment:
+        default = self.checked_rate(shipment)
+        original = shipment.draft
+        quote = original["rate_quote"]
+        rate = default
+        if service_override is not None:
+            rate = next((option for option in quote.get("alternatives", [])
+                         if option["service_type"] == service_override), None)
+            if rate is None:
+                raise ValidationError("Service not in the current FedEx quote. Refresh prices and select again.")
+        if quote.get("environment") != self.carrier.environment:
             raise ConflictError("Get a new quote from the current FedEx environment.")
         if self.carrier.environment == "production" and confirmed_production_shipment_id != shipment.id:
             raise ValidationError("Confirm this live FedEx shipment before creating labels.")
         if Decimal(rate["amount"]) > Decimal("100") and not confirm_high_shipping_cost:
             raise ValidationError(f"Shipping costs ${rate['amount']}. Are you sure?", field="confirm_high_shipping_cost", details={"confirmation_required": True, "amount": rate["amount"], "currency": rate["currency"]})
-        payload = self.carrier.build_request(shipment.draft, boxes, self.order(shipment.order_id).inflow_order_id)
+        # Commit only the rate used for the label, alongside the exact carrier request.
+        selected_quote = {k: v for k, v in quote.items() if k != "alternatives"}
+        if service_override is not None:
+            selected_quote.update(policy="admin_selected", options=[rate])
+        selected = {**original, "service_type": rate["service_type"], "rate_quote": selected_quote}
+        payload = self.carrier.build_request(selected, boxes, self.order(shipment.order_id).inflow_order_id)
         # Atomic compare-and-set works even where SELECT FOR UPDATE is unavailable.
         updated = self.db.query(Shipment).filter(Shipment.id == shipment.id, Shipment.revision == revision,
                                                 Shipment.status.in_(("draft", "rejected"))).update({
-            "status": "creating", "revision": Shipment.revision + 1, "request_payload": payload,
+            "status": "creating", "draft": selected, "revision": Shipment.revision + 1, "request_payload": payload,
             "environment": self.carrier.environment, "last_error": None,
         }, synchronize_session=False)
         if not updated:
             raise ConflictError("Packing changed or creation has already started; reload")
         AuditService(self.db).log_order_action(order_id, "fedex_creation_started", actor,
-                                               audit_metadata={"shipment_id": shipment.id, "environment": self.carrier.environment, "shipping_estimate": rate["amount"], "high_cost_confirmed": confirm_high_shipping_cost, "order_ids": shipment.draft.get("order_ids") or [order_id]})
+            audit_metadata={"shipment_id": shipment.id, "environment": self.carrier.environment,
+                            "service_type": rate["service_type"], "default_service": default["service_type"],
+                            "service_override": service_override is not None, "shipping_estimate": rate["amount"],
+                            "high_cost_confirmed": confirm_high_shipping_cost,
+                            "order_ids": original.get("order_ids") or [order_id]})
         self.db.commit()  # Durable before sending; don't hold an SQL transaction over HTTP.
         self.db.refresh(shipment)
         try:
             response = self.carrier.create_shipment(payload, shipment.id)
         except FedExRejected as exc:
+            # A retry starts at the default rate and requires fresh admin authorization.
+            shipment.draft = original
             shipment.status, shipment.last_error = "rejected", str(exc)
             self.db.commit()
             return shipment

@@ -57,6 +57,7 @@ function PackingEditor({ data, orderId, refresh }: { data: Workspace; orderId: s
     });
     const [dirty, setDirty] = useState(false);
     const [confirm, setConfirm] = useState(false);
+    const [serviceOverride, setServiceOverride] = useState<string | null>(null);
     const [selectedContact, setSelectedContact] = useState(shipment?.draft.contact_id ?? data.contact_id ?? "");
     const live = data.config.environment === "production";
     const ratesOnly = live && data.config.purchases_enabled !== true;
@@ -108,9 +109,10 @@ function PackingEditor({ data, orderId, refresh }: { data: Workspace; orderId: s
         onError: (error: unknown) => toast.error(extractApiErrorMessage(error, "Packing could not be saved")),
     });
     const create = useMutation({
-        mutationFn: (confirmedHighCost: boolean) => live
-            ? shippingApi.create(orderId, shipment!.revision, confirmedHighCost, shipment!.id)
-            : shippingApi.create(orderId, shipment?.revision ?? 0, confirmedHighCost),
+        mutationFn: (confirmedHighCost: boolean) => shippingApi.create(
+            orderId, shipment!.revision, confirmedHighCost, live ? shipment!.id : undefined,
+            isAdmin && serviceOverride ? serviceOverride : undefined,
+        ),
         onSuccess: result => { setConfirm(false); refresh(); if (result.status === "created") {
             toast.success(live ? "FedEx labels saved and queued for the Brother printer" : "FedEx sandbox labels saved and queued for the Brother printer");
         } else toast.info(result.last_error ?? "Shipment is processing. Refresh for its current status."); },
@@ -142,7 +144,11 @@ function PackingEditor({ data, orderId, refresh }: { data: Workspace; orderId: s
     const busy = save.isPending || create.isPending || rates.isPending || sync.isPending;
     const recipientAllowed = manualOverride ? isAdmin : !!selectedContact && !contactChanged;
     const quote = shipment?.draft.rate_quote;
-    const selectedRate = quote?.options.find(option => option.service_type === shipment?.draft.service_type);
+    const defaultRate = quote?.options.find(option => option.service_type === shipment?.draft.service_type);
+    const alternatives = isAdmin ? quote?.alternatives : undefined;
+    const selectedRate = serviceOverride
+        ? alternatives?.find(option => option.service_type === serviceOverride)
+        : defaultRate;
     const price = (amount: string, currency: string) => new Intl.NumberFormat("en-US", { style: "currency", currency }).format(Number(amount));
     const highCost = !!selectedRate && Number(selectedRate.amount) > 100;
     const quoteExpired = !!quote && (quote.environment !== data.config.environment || Date.parse(quote.expires_at) <= Date.now());
@@ -272,14 +278,33 @@ function PackingEditor({ data, orderId, refresh }: { data: Workspace; orderId: s
             <Button disabled={busy || !recipientAllowed || missingWeights || unassigned > 0 || activeBoxes.length === 0} onClick={() => save.mutate()}>{save.isPending ? "Saving…" : "Save packing & review totals"}</Button>
         </fieldset>
         {editable && shipment && !dirty && <section className="rounded-xl border border-border p-5 space-y-3">
-            <h2 className="text-lg font-semibold">4. Lowest FedEx rate</h2>
+            <h2 className="text-lg font-semibold">4. FedEx service</h2>
             {shipment.draft.computed_boxes?.map((box, index) => {
                 const count = box.items.reduce((sum, item) => sum + item.quantity, 0);
                 return <p key={index} className="text-sm">{box.name} · {count} {count === 1 ? "unit" : "units"} · {box.shipping_weight_lb} lb</p>;
             })}
             <p className="text-sm">{shipment.draft.recipient.name} · {shipment.draft.recipient.address1}, {shipment.draft.recipient.city}, {shipment.draft.recipient.state} {shipment.draft.recipient.postal_code}</p>
             <Button variant="outline" disabled={!data.config.configured || !data.eligible || !recipientAllowed || busy} onClick={() => rates.mutate()}>{rates.isPending ? "Getting FedEx prices…" : quote ? "Refresh FedEx prices" : "Get FedEx prices"}</Button>
-            {selectedRate && !quoteExpired && <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border p-4 text-sm">
+            {isAdmin && defaultRate && !quoteExpired && alternatives === undefined &&
+                <p className="text-sm">Refresh FedEx prices to check for other services.</p>}
+            {defaultRate && !quoteExpired && !!alternatives?.length && <>
+                <label className="flex gap-2 items-center text-sm">
+                    <input type="checkbox" disabled={busy} checked={serviceOverride !== null}
+                        onChange={e => setServiceOverride(e.target.checked ? "" : null)} />
+                    Override FedEx service (admin only)
+                </label>
+                {serviceOverride !== null && <label className="block text-sm font-medium">
+                    FedEx service
+                    <select className="mt-1 block w-full rounded-md border border-input bg-background p-3 font-normal"
+                        disabled={busy} value={serviceOverride} onChange={e => setServiceOverride(e.target.value)}>
+                        <option value="">{defaultRate.name} · {price(defaultRate.amount, defaultRate.currency)} (lowest rate)</option>
+                        {alternatives.map(rate => <option key={rate.service_type} value={rate.service_type}>
+                            {rate.name} · {price(rate.amount, rate.currency)}
+                        </option>)}
+                    </select>
+                </label>}
+            </>}
+            {selectedRate && serviceOverride === null && !quoteExpired && <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border p-4 text-sm">
                 <span>{selectedRate.name}</span>
                 <strong>{price(selectedRate.amount, selectedRate.currency)}</strong>
             </div>}

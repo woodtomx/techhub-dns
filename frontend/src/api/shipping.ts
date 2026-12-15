@@ -42,7 +42,7 @@ export interface PackingPlan {
     service_type: string;
     boxes: ShippingBox[];
     computed_boxes?: Array<ShippingBox & { product_weight_lb: number; shipping_weight_lb: number }>;
-    rate_quote?: { options: RateOption[]; quoted_at: string; expires_at: string; ship_date: string; environment: string };
+    rate_quote?: { options: RateOption[]; alternatives?: RateOption[]; quoted_at: string; expires_at: string; ship_date: string; environment: string };
 }
 
 export interface RateOption {
@@ -197,8 +197,8 @@ export const shippingApi = {
     },
     save: async (orderId: string, plan: PackingPlan, revision: number): Promise<Shipment> =>
         (await apiClient.put(`/shipping/orders/${orderId}/packing`, { ...plan, expected_revision: revision })).data,
-    create: async (orderId: string, revision: number, confirmHighShippingCost = false, confirmedProductionShipmentId?: string): Promise<Shipment> =>
-        (await apiClient.post(`/shipping/orders/${orderId}/create`, { expected_revision: revision, confirm_high_shipping_cost: confirmHighShippingCost, confirmed_production_shipment_id: confirmedProductionShipmentId }, { timeout: 100000 })).data,
+    create: async (orderId: string, revision: number, confirmHighShippingCost = false, confirmedProductionShipmentId?: string, serviceOverride?: string): Promise<Shipment> =>
+        (await apiClient.post(`/shipping/orders/${orderId}/create`, { expected_revision: revision, confirm_high_shipping_cost: confirmHighShippingCost, confirmed_production_shipment_id: confirmedProductionShipmentId, service_override: serviceOverride }, { timeout: 100000 })).data,
     rates: async (orderId: string, revision: number): Promise<Shipment> =>
         (await apiClient.post(`/shipping/orders/${orderId}/rates`, { expected_revision: revision }, { timeout: 80000 })).data,
     print: async (orderId: string, index: number) => apiClient.post(`/shipping/orders/${orderId}/labels/${index}/print`),

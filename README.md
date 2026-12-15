@@ -94,7 +94,7 @@ For an undeliverable order, use the run's recall action and enter the reason. Re
 **Check the FedEx environment before creating labels.** FedEx charges the account when it scans the package label. Creating or printing a label alone does not incur a shipping charge. Dev uses sandbox labels that cannot be used for delivery.
 
 1. Open **Shipping → Ready orders** after QA. Select orders going to one recipient.
-2. Pack the units, choose a saved contact and review the lowest eligible rate.
+2. Pack the units, choose a saved contact and review the lowest eligible rate. For urgent shipments, an admin can select **Override FedEx service** and choose another quoted rate.
 3. Create the labels and check each box. At carrier handoff, choose **Ready orders → Mark Shipped** on any member of the production shipment. Confirm the full list once.
 4. In **Shipment history**, verify tracking and the inFlow result for each order. **Delivered** records handoff to the carrier.
 
