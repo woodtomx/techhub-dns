@@ -9,7 +9,7 @@ A comprehensive order fulfillment and delivery management system for Texas A&M U
 - [Overview](#overview)
 - [Using the App](#using-the-app)
 - [Features](#features)
-- [FedEx Sandbox Shipping and Pushing to Dev](#fedex-sandbox-shipping-and-pushing-to-dev)
+- [FedEx shipping](docs/fedex-shipping.md)
 - [Architecture](#architecture)
 - [Quick Start](#quick-start)
 - [Configuration](#configuration)
@@ -91,10 +91,14 @@ For an undeliverable order, use the run's recall action and enter the reason. Re
 
 ### Ship an Order
 
-1. Complete QA with shipping routing, then open **Shipping**. The **Shipment Queue** contains orders whose overall status is Shipping.
-2. Open the order to verify its items and destination, and complete the physical packaging and carrier handoff using your team's shipping process.
-3. At carrier handoff, select **Mark Shipped** on the queue row. The current queue allows this from Work Area or Dock and does not prompt for a carrier name or tracking number.
-4. Confirm the order now shows **Delivered** in Orders. It leaves the Shipment Queue because its overall status changed. Here, Delivered means handed to the carrier, not confirmed arrival at the recipient.
+**Dev uses FedEx sandbox.** Keep these labels off outgoing packages. Confirming **Mark Shipped** writes to the connected inFlow account and can fulfill picked units. Use only designated test orders for handoff.
+
+1. Open **Shipping → Ready orders** after QA. Select orders going to one recipient.
+2. Pack the units, choose a saved contact and review the lowest eligible rate.
+3. Create the labels and check each box. In **Ready orders**, an admin selects **Mark Shipped** on any member of the FedEx shipment. Confirm the full list once.
+4. In **Shipment history**, verify tracking and the inFlow result for each order. **Delivered** records handoff to the carrier.
+
+See [FedEx shipping](docs/fedex-shipping.md) for packing, reprints and recovery.
 
 ### Use the Catalog Tools
 
@@ -186,26 +190,10 @@ Picked → QA → Shipping → Mark Shipped → Delivered (carrier handoff)
 
 ### Shipping Workflow
 
-The [FedEx sandbox shipping pilot](docs/fedex-shipping.md) adds a post-QA packing
-workspace with saved product weights, numbered boxes or product cartons,
-multi-package FedEx label creation and Brother label printing through a paired
-Windows agent on dev. Sandbox labels do not change real carrier-handoff records.
-
-Admins can [fill missing shipping weights from a product CSV](docs/fedex-shipping.md#import-missing-product-weights)
-in **Shipping → Product shipping weights**. After migration `0028_active_shipping_catalog`,
-click **Refresh inFlow catalog** once and repeat whenever the catalog changes.
-The list excludes inFlow **Internal** and **Testing** inventory. Refresh once
-after deploying the filter to hide existing entries and keep their saved
-weights. Other active physical products without SKUs remain available for
-manual entry. Historical orders and BigCommerce exports cannot add products.
-A full CSV can fill missing weights for unique eligible SKUs. In the original
-BigCommerce export, each variant uses its parent product's unit weight and
-matches its own inFlow SKU. Keep the original row order. Repeat uploads preserve
-saved weights, including manual corrections.
-
-- Work Area, Dock, and Shipped states; the queue provides a direct Mark Shipped action from Work Area or Dock
-- The API supports carrier and tracking fields, but the current Shipment Queue does not collect them
-- Marking an order Shipped to Carrier automatically sets its overall status to Delivered; this records carrier handoff, not confirmed arrival at the recipient
+- [Pack orders by location](docs/fedex-shipping.md#combining-orders-by-location) and assign individual units to boxes.
+- [Maintain product weights](docs/fedex-shipping.md#import-missing-product-weights) and [saved contacts](docs/fedex-shipping.md#fedex-address-book-csv).
+- [Check inFlow tracking](docs/fedex-shipping.md#inflow-ship-tab) and [reprint saved labels](docs/fedex-shipping.md#shipment-history).
+- [Configure FedEx and pair the Brother printer](docs/setup/fedex.md).
 
 ### PDF Generation
 
@@ -331,182 +319,6 @@ See [Product Checker](docs/product-checker.md) for comparison scope, exclusions,
 
 ---
 
-## FedEx Sandbox Shipping and Pushing to Dev
-
-The shipping pilot adds a post-QA packing workspace. In **Shipping**, select ready
-orders by order number, then **Pack N orders together**. All QA-completed shipping
-orders appear directly; matching an order's original address to the contact book
-is not required. Select up to 50 orders, pack their products, and choose the one
-saved FedEx recipient for that shipment. The first order determines which other
-orders can be packed with it. Requester names, capitalization and extra spaces
-do not affect matching. **Galveston** matches **galveston**. **Dallas 3300**
-and **Dallas 3302** stay separate. For an approved reroute or spelling error,
-an admin can select **Allow different locations (admin only)** for that shipment.
-The [location rules](docs/fedex-shipping.md#combining-orders-by-location) also
-apply when pricing or creating labels.
-
-Assign units to Box 1, Box 2, and additional numbered boxes as needed. **Add another
-box** creates the next number, and **New numbered box** in any product selector
-creates and assigns a new box in one step. Boxes are available to every product;
-empty boxes are omitted from the shipment. Products can also ship in their own
-cartons with **Use as box**. Per-order product ownership and saved weights remain
-intact when orders share packages. Weights use product quantities only, with no
-packing allowances, dimension inputs, or manual weight overrides. The cheapest
-eligible supported USD estimate is selected; quotes over $100 need confirmation.
-
-An admin imports the FedEx CSV address book once under **Shipping → Manage address
-book**. Contacts remain in the database between shipments. Standard users must
-select a saved contact and cannot edit recipient fields. Admins may enable an
-**audited one-off address override** without adding that destination to the book.
-Saved contacts load automatically in the packing workspace. Staff can choose the
-actual destination for the selected orders even when their requester names or source
-addresses differ, such as selecting the usual Galveston receiver. The selected
-contact fills in the recipient, phone, and address; typing a one-off address stays
-admin-only. Changing the chosen contact requires saving packing and refreshing
-prices before shipment creation.
-
-
-Admins can check loaded FedEx settings under **Settings → Overview → System status
-→ FedEx Sandbox**, alongside SharePoint and the other integrations. API key, secret
-and account show **Set** or **Missing**; sender details show **Valid**, **Invalid**
-or **Missing**. Values are never displayed. **Configured** confirms local setup,
-not FedEx authentication. Reload the dev backend after changing its private
-`backend/.env`, then use **Refresh system status**. Getting a price in packing
-verifies authentication and Rates API access. Regular users cannot view or request
-these diagnostics.
-
-FedEx shipment creation is **sandbox-only**. Saved 4 × 6 PDF labels are sent through
-the dev label agent to the Brother QL-1110NWB. Keep the existing picklist agent
-running alongside it. Downloads and reprints reuse
-saved labels. Creating labels does not record a real carrier handoff or mark an
-order Delivered. A lost/uncertain carrier response blocks automatic resubmission.
-
-### FedEx tracking on the inFlow Ship tab
-
-After labels are saved, open **Shipping → Shipment history → Open shipment / labels**
-to see the **inFlow Ship tab preview**. Check each order's boxes and FedEx tracking
-numbers. A shared box appears under every order packed inside it. When inFlow
-provides serial numbers, match the displayed serial to the unit you pack.
-
-For the dev demonstration, use only dedicated test orders. Check the labels
-and select **Shipping → Ready orders → Mark Shipped**. A dev admin reviews the
-entire batch and confirms handoff once. TechHub marks the listed orders
-Delivered and automatically sends box tracking to the connected inFlow
-account, which can fulfill picked units. The sandbox labels are invalid for
-real shipping. **Retry inFlow only** is available for unconfirmed handoffs.
-See [handoff and recovery](docs/fedex-shipping.md#inflow-ship-tab).
-
-### Packing plans and shipment history
-
-Saving packing reserves its orders in a **packing plan**. On **Shipping → Ready
-orders**, choose **Continue packing** to resume, or **Clear packing plan** to change
-the order selection. The confirmation lists every order in the plan. **Keep packing
-plan** cancels. Confirming **Clear packing plan** clears boxes, recipient selection
-and price, and makes all members available for reselection on the same screen.
-An audit snapshot remains. QA and handoff records stay unchanged, and created or
-uncertain shipments cannot be cleared this way.
-
-Each ready order shows its original delivery location and address. In packing,
-**Original order delivery details** sits beside the saved-contact selector, with a
-separate reference for every selected order. Location names such as Dallas 3300
-and Dallas 3302 remain visible when choosing a different recipient. **Open original
-order details** opens another tab, preserving current packing choices. These are
-reference details; the explicitly selected FedEx contact supplies the shipment's
-actual recipient. Repeated helper text has been removed; blocked-action messages,
-weights, prices, tracking and the sandbox warning remain visible.
-
-**Shipping → Shipment history** lists packing plans, attempts and created labels,
-including after carrier handoff. Search by any member order number or master
-tracking number. Each batch appears once with its status and quoted estimate.
-**Continue packing** resumes a plan; **Open shipment / labels** opens saved labels.
-The quote is an estimate, not a final billed carrier charge.
-
-### Printable 4 × 6 labels
-
-FedEx is asked for `PAPER_4X6` PDFs. Downloaded printable labels and the Windows
-print agent use the same preparation: correct-size labels remain unchanged;
-blank margins on larger pages are trimmed, and landscape labels are rotated to a
-4 × 6 page. Text and barcode drawing objects remain at original scale. The app
-refuses to cut or shrink content that cannot fit safely, and keeps **Download
-carrier original** available for review. It does not purchase another shipment.
-
-If an earlier version returned **Label content does not fit 4 x 6** for a letter-page
-FedEx PDF whose artwork already fits, apply the label-crop fix and retry the saved
-label. The crop now uses available whitespace instead of requiring an extra fixed
-border; content is neither cut nor scaled. Download failures show the server's
-actual message beside the label controls, with **Download carrier original** still
-available. Downloading again does not create a shipment or queue a print job.
-
-This uses the new `PyMuPDF==1.26.7` backend dependency. The current PythonAnywhere
-deploy script does not install backend requirements. A hosting operator must
-install the updated requirements into the **dev app's backend virtualenv** before
-printing or downloading prepared labels; see the setup guide. App startup and
-original-label downloads remain available if the renderer has not been installed.
-Set the Brother driver's stock size to portrait 4 × 6. Verify the native test page
-and a sandbox barcode on the physical printer.
-
-### Pair the dev label printer
-
-1. Open [dev Settings](https://dev-techhub.pythonanywhere.com/settings) as an
-   admin on your laptop or another signed-in computer. **Overview → FedEx label
-   printer** should show **No PC paired** before setup, even when the print PC
-   is off. Choose **Download Windows agent** and transfer the ZIP to the print PC.
-2. Extract the ZIP in a fresh folder on the print PC. Leave the original picklist
-   agent running. Close any earlier dev label window. Run `SETUP.cmd` and
-   `PRINT-TEST-LABEL.cmd` to verify the QL-1110NWB before collecting jobs.
-3. Review the number waiting, then choose **Generate pairing code**. Open
-   `START-LABEL-AGENT.cmd` and enter the code within ten minutes. Leave the
-   window open. All waiting dev labels can print as soon as pairing succeeds.
-4. Check **Agent online**, the PC name and printer in Settings. New sandbox
-   shipments enqueue labels automatically. For an existing pending shipment,
-   wait for pickup. Check the actual output before requesting any reprint.
-
-Pairing uses the existing settings database. It needs no shared picklist token,
-PythonAnywhere configuration changes, backend package installation or migration.
-The PC installs its own Python dependencies and uses Windows printing directly.
-The per-PC key is protected by Windows under the current account. Admins can
-choose **Disconnect PC** to revoke it. See the [workstation guide](ops/label_printer/READ-ME-FIRST.txt).
-
-If dev reports **Printer pairing is only available on TechHub dev** on the
-correct site, apply the [dev proxy fix](docs/setup/fedex-dev-push.md#printer-status-fix-for-pythonanywhere).
-After deployment, refresh Settings on the laptop. The Windows package is unchanged.
-
-The label-crop fix uses `techhub-label-crop-fix.patch` and
-[its detailed commit message](docs/setup/shipping-label-crop-fix-commit-message.txt).
-It targets the shipping features already on dev and adds no new dependency,
-environment setting or database migration. Existing saved labels can be retried.
-
-### Apply the package and push it to dev
-
-If you only have the change-files ZIP, first clone this repository and select
-**dev**. Check `.gitignore` before applying changes: `backend/.env` must be ignored
-and untracked. The ZIP is not itself a Git repository.
-
-Follow [the direct dev-push instructions](docs/setup/fedex-dev-push.md) for GitHub
-Desktop and terminal steps, selecting the correct patch, reviewing changed files,
-and using the supplied detailed commit message. The message is also available at
-[docs/setup/fedex-commit-message.txt](docs/setup/fedex-commit-message.txt). A push has
-no independent name/description; the commit Summary and Description carry that information.
-
-**A push to dev automatically triggers the development deployment**, after its
-required checks, at https://dev-techhub.pythonanywhere.com. Main has a separate
-production deployment. Watch the matching GitHub Actions run; do not assume a
-successful push means the deployment or FedEx/printer setup has succeeded.
-
-The deployment script runs Alembic and builds the frontend. This feature adds
-`0023_add_shipments`, `0024_shipping_contacts`, `0025_shipment_orders`, and
-`0026_shipping_delivery_merge`. On the dev server, configure
-sandbox credentials privately in `backend/.env`, enable Ship and Rates API access,
-and pair the Brother under dev Settings.
-Do not put real API keys, `.env`, or agent tokens in a commit.
-
-See [FedEx shipping setup and recovery](docs/fedex-shipping.md) for environment
-variables, CSV import rules, printer setup, quote expiry, and manual reconciliation.
-Automated checks cover mocked integrations; real sandbox API access and physical
-label printing still require acceptance testing with the configured dev systems.
-
----
-
 ## Architecture
 
 ```
@@ -543,7 +355,7 @@ label printing still require acceptance testing with the configured dev systems.
 | Vite development server | Local frontend with `/auth`, `/api`, and `/socket.io` proxies to port 8000 |
 | `backend/run_scheduler.py` | Separate polling, webhook maintenance, inventory refresh, and authorized compatibility-publication retry jobs |
 | `ops/print_agent/agent.py` | Optional Windows workstation worker for physical printing |
-| `ops/label_printer/label_agent.py` | Windows agent for paired FedEx sandbox labels on dev |
+| `ops/label_printer/label_agent.py` | Paired Windows agent for FedEx labels |
 
 The current PythonAnywhere experimental hosting entries run Gunicorn against `app.main:app`; [backend/wsgi.py](backend/wsgi.py) is also available for WSGI hosting. A separate Always-on task runs the scheduler. Session cleanup and audit archival also have a traffic-driven maintenance path. GitHub Actions invokes [scripts/deploy.sh](scripts/deploy.sh) over SSH for configured deployments; see [deployment setup](docs/setup/deployment.md) and the [delivery photo production handoff](docs/setup/delivery-proof-production-handoff.md) for the manual runtime steps.
 
@@ -644,7 +456,7 @@ Use [backend/.env.example](backend/.env.example) as a starting point, not an exh
 | **Storage** | `STORAGE_ROOT`, `TECHUB_DNS_LOCAL_STORAGE`, `SHAREPOINT_ENABLED`, `SHAREPOINT_SITE_URL`, `SHAREPOINT_FOLDER_PATH` |
 | **Email / Teams** | `SMTP_FROM_ADDRESS` (Graph sender), `EMAIL_FROM_NAME`, `TEAMS_NOTIFICATION_QUEUE_FOLDER` |
 | **Picklists** | `PICKLIST_PRINT_AGENT_TOKEN` on the backend and matching `AGENT_TOKEN` in `ops/print_agent/.env` |
-| **FedEx sandbox labels** | One-time pairing code in admin Settings on dev. Windows stores the device key locally. |
+| **FedEx labels** | Pair the printer in admin Settings for each site. Windows stores the device key locally. |
 | **Preparation** | `CANOPYORDERS_*` for the tag-request upload and Teams workflow integration |
 | **Editors** | `VETTING_EDITOR_DOWNLOAD_URL`, `VETTING_EDITOR_UPLOAD_URL`, `WEBDAV_USERNAME`, `WEBDAV_PASSWORD`, `COMPATIBILITY_EDITOR_WEBDAV_FOLDER_URL` |
 | **Inventory / product checks** | `INVENTORY_REORDER_BIGCOMMERCE_*`, Inflow credentials; `INVENTORY_REORDER_LOCATION_ID` and `INVENTORY_REORDER_SCHEDULED_REFRESH_*` for reorder reports |

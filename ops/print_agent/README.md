@@ -1,9 +1,6 @@
 # Picklist Print Agent
 
-For **dev FedEx sandbox labels**, keep this agent running for picklists and
-install the [separate native label agent](../label_printer/READ-ME-FIRST.txt)
-from dev Settings. The token and PDF-viewer options below are for the original
-agent only. Run only one agent that collects dev labels.
+Keep this agent running for picklists. Use the [paired Brother agent](../../docs/setup/fedex.md#brother-ql-1110nwb-setup) for FedEx labels. The token and PDF viewer settings below apply to picklists.
 
 Fixed desktop agent for automatically printing first-time picklists and manually queued reprints.
 
@@ -35,16 +32,3 @@ python agent.py
 ```
 
 The agent joins the `print_jobs` Socket.IO room, wakes immediately on `print_job_available`, and still polls as a fallback in case the websocket is disconnected.
-## Optional legacy shipping-label extension
-
-The upgraded agent can also claim `shipping_label` jobs and send their 4 × 6 PDFs
-to a separate Brother QL-1110NWB Windows queue. Set `LABEL_PRINTER_NAME` to that
-queue's exact name; retain `PRINTER_NAME` for picklists. An empty label printer
-setting preserves picklist-only operation. See [FedEx shipping setup](../../docs/fedex-shipping.md)
-for sandbox configuration, media sizing, and failure recovery.
-
-The backend now supplies prepared 4 × 6 shipping-label pages, trimming blank margins
-without shrinking or rasterizing barcode objects. The original carrier PDF is kept
-for review. The agent still prints labels with SumatraPDF `noscale`; set the Brother
-Windows driver's actual stock size to 4 × 6. Crop preparation and PyMuPDF run on the
-backend, not on this workstation. No new agent dependency is required.

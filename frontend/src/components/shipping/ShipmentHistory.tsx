@@ -27,13 +27,13 @@ export function ShipmentHistory() {
     const data = query.data;
     const pages = data ? Math.max(1, Math.ceil(data.total / data.page_size)) : 1;
     return <section className="space-y-4 rounded-xl border border-border bg-card p-5">
-        <div className="flex flex-wrap items-center justify-between gap-3"><h2 className="text-lg font-semibold">Saved shipments</h2>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+            <Input aria-label="Search shipment history" maxLength={100} placeholder="Search order number or master tracking…" value={search} onChange={e => setSearch(e.target.value)} className="max-w-md" />
             <Button variant="outline" disabled={query.isFetching} onClick={() => void query.refetch()}>Refresh history</Button></div>
-        <Input aria-label="Search shipment history" maxLength={100} placeholder="Search order number or master tracking…" value={search} onChange={e => setSearch(e.target.value)} className="max-w-md" />
         {query.isPending && <p>Loading shipment history…</p>}
         {query.isError && <p role="alert">Could not load shipment history. <Button variant="outline" onClick={() => void query.refetch()}>Retry history</Button></p>}
         {data && <>
-            <p className="text-sm text-muted-foreground">{data.total} shipment{data.total === 1 ? "" : "s"} · Page {page} of {pages}</p>
+            <p className="text-sm text-muted-foreground">{data.total} shipment{data.total === 1 ? "" : "s"}{pages > 1 && ` · Page ${page} of ${pages}`}</p>
             {!data.shipments.length && <p>{filter ? "No shipments match your search." : "No saved shipments yet."}</p>}
             {data.shipments.map(shipment => <article key={shipment.id} className="space-y-3 rounded-lg border border-border p-4">
                 <div className="flex flex-wrap items-start justify-between gap-3"><div>

@@ -130,8 +130,8 @@ export default function Shipping() {
         {query.isError && <p role="alert">Could not load the shipping queue. <Button onClick={() => void query.refetch()}>Retry</Button></p>}
         {query.data && <>
             <section className="rounded-xl border border-border bg-card p-5 space-y-4">
-                <div className="flex flex-wrap items-center justify-between gap-3"><h2 className="text-lg font-semibold">1. Select orders ({orders.length})</h2>
-                    <span className="text-sm text-muted-foreground">{selectedIds.length} selected · up to 50 per shipment</span></div>
+                <div className="flex flex-wrap items-center justify-between gap-3"><h2 className="text-lg font-semibold">Select orders ({orders.length})</h2>
+                    <span className="text-sm text-muted-foreground">{selectedIds.length} / 50 selected</span></div>
                 <div className="flex flex-wrap items-center gap-3"><Input aria-label="Search order number" placeholder="Find an order number…" className="max-w-sm" value={search} onChange={e => setSearch(e.target.value)} />
                     <Button variant="outline" disabled={chooseFirst || !visibleAvailable.length} onClick={toggleShown}>{allShownSelected ? "Clear shown orders" : "Select shown orders"}</Button>
                     <Button variant="outline" disabled={!selectedIds.length} onClick={() => { setSelected([]); setOverride(false); }}>Clear selection</Button></div>
@@ -139,8 +139,8 @@ export default function Shipping() {
                     <input type="checkbox" checked={allowMixed} onChange={e => setOverride(e.target.checked)} />
                     Allow different locations (admin only)
                 </label>}
-                {chooseFirst && <p className="text-sm text-muted-foreground">Choose one order to select others at the same location.</p>}
-                {allowMixed && <p role="status" className="text-sm font-medium">Location override on. Confirm all selected orders should go to one address.</p>}
+                {chooseFirst && <p className="text-sm text-muted-foreground">Select one order to match its location.</p>}
+                {allowMixed && <p role="status" className="text-sm font-medium">Location override on. Verify the shared address.</p>}
                 {first && !allowMixed && available.some(order => !compatible(order)) &&
                     <p role="status" className="text-sm text-muted-foreground">{first.packing_location
                         ? `Only orders matching ${first.order_number}’s delivery location can be added.`
@@ -152,7 +152,7 @@ export default function Shipping() {
                         <span><strong>{order.order_number}</strong><span className="ml-2 text-sm text-muted-foreground">{order.recipient_name || "Recipient not listed"}{order.city && !order.delivery_details ? ` · ${order.city}` : ""}</span>
                             <span className="mt-1 block text-sm">{order.products.map(product => `${product.quantity} × ${product.name}`).join(" · ") || "No unshipped physical products"}</span>
                             {selectable(order) && !compatible(order) && <span className="mt-1 block text-xs text-muted-foreground">{order.packing_location ? "Different delivery location" : "Location unknown"}</span>}
-                            {order.shipment_id && <span className="mt-1 block text-xs text-muted-foreground">{["draft", "rejected"].includes(order.shipment_status ?? "") ? "Saved packing plan · clear it to change orders." : shippingStatusLabel(order.shipment_status ?? "")}</span>}</span></label>
+                            {order.shipment_id && <span className="mt-1 block text-xs text-muted-foreground">{["draft", "rejected"].includes(order.shipment_status ?? "") ? "Saved packing plan" : shippingStatusLabel(order.shipment_status ?? "")}</span>}</span></label>
                     {order.delivery_details && <OriginalOrderDeliveryDetails orders={[order]} compact />}
                     <div className="flex flex-wrap items-center gap-2">{!order.delivery_details && <Link className="text-sm underline" to={`/orders/${order.id}`}>Order details</Link>}
                         {order.shipment_id && <Button size="sm" variant="outline" onClick={() => navigate(`/shipping/orders/${order.shipment_order_id ?? order.id}`)}>{["draft", "rejected"].includes(order.shipment_status ?? "") ? "Continue packing" : `Open shipment · ${shippingStatusLabel(order.shipment_status ?? "")}`}</Button>}
@@ -166,9 +166,9 @@ export default function Shipping() {
                 </div>)}
             </section>
             <section className="sticky bottom-0 rounded-xl border border-border bg-background p-5 shadow-sm space-y-3">
-                <div className="flex flex-wrap items-center justify-between gap-3"><p className="font-medium">{selectedIds.length} order{selectedIds.length === 1 ? "" : "s"} selected</p>
+                <div className="flex flex-wrap items-center justify-end gap-3">
+                    {!!selectedIds.length && <p className="mr-auto break-words text-sm">{selectedOrders.map(order => order.order_number).join(" · ")}</p>}
                     <Button disabled={!selectedIds.length} onClick={pack}>{selectedIds.length ? `Pack ${selectedIds.length} order${selectedIds.length === 1 ? "" : "s together"}` : "Pack selected orders"}</Button></div>
-                {!!selectedIds.length && <p className="break-words text-sm text-muted-foreground">{selectedOrders.map(order => order.order_number).join(" · ")}</p>}
             </section>
         </>}
             </TabsContent>

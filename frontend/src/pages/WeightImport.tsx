@@ -75,7 +75,6 @@ export default function WeightImport({ onSaved, onRefresh, refreshing, hasCatalo
                 {busy && !preview ? "Checking…" : "Import weights CSV"}
             </Button>
         </div>
-        <p className="text-muted-foreground">Refresh after catalog changes. A full BigCommerce CSV can fill missing weights for unique active SKUs. Saved weights stay unchanged.</p>
         {error && <p role="alert" className="text-destructive">{error}</p>}
         {preview && <div className="space-y-3 border-t border-border pt-3">
             <p className="break-words"><strong>{preview.file.name}</strong> · {preview.data.ignored} rows skipped without an active inFlow SKU match · {preview.data.images} images skipped</p>

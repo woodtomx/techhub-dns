@@ -27,17 +27,15 @@ export default function ShippingContacts() {
     });
     return <div className="mx-auto max-w-5xl space-y-6">
         <Link to="/shipping" className="text-sm underline">← Shipping queue</Link>
-        <h1 className="text-2xl font-semibold">Manage FedEx address book</h1>
-        <p className="text-sm text-muted-foreground">Import once for the whole team. Contacts stay in the database between shipments and server restarts. Upload again only to add or refresh contacts. This is a saved copy of your FedEx address book, not a live sync.</p>
+        <h1 className="text-2xl font-semibold">FedEx address book</h1>
         {isAdmin && <section className="rounded-xl border border-border p-5 space-y-3">
-            <p className="text-sm text-muted-foreground">Upload FedExABExport.csv directly. Saved location nicknames are kept; no column editing is needed.</p>
             <label className="block text-sm">FedEx address-book CSV<Input type="file" accept=".csv,text/csv" onChange={e => setFile(e.target.files?.[0] ?? null)} /></label>
             <Button disabled={!file || importing.isPending} onClick={() => importing.mutate()}>{importing.isPending ? "Importing…" : "Import FedEx CSV"}</Button>
         </section>}
         <Input aria-label="Search saved FedEx contacts" placeholder="Search saved contacts…" value={search} onChange={e => setSearch(e.target.value)} />
         {query.isPending ? <p>Loading contacts…</p> : query.isError ? <p role="alert">Could not load the address book.</p> : <div className="space-y-3">
             {(query.data ?? []).map(contact => <div className="rounded-lg border border-border p-4 text-sm" key={contact.id}><strong>{contact.label}</strong><p>{contact.recipient.address1} {contact.recipient.address2}, {contact.recipient.city}, {contact.recipient.state} {contact.recipient.postal_code}</p></div>)}
-            {query.data?.length === 0 && <p className="text-sm text-muted-foreground">No matching contacts. An admin can import the shared address book here once.</p>}
+            {query.data?.length === 0 && <p className="text-sm text-muted-foreground">No matching contacts.</p>}
         </div>}
     </div>;
 }

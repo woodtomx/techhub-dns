@@ -133,7 +133,7 @@ This is the practical "what do we do next?" view for staff and leads.
 | Status | What it means | Usually needs to happen next |
 |--------|---------------|------------------------------|
 | `Picked` | Order exists in TechHub and has been pulled from Inflow. | Asset tagging, picklist generation, and QA setup. |
-| `QA` | The order is being prepared and checked. | Complete checklist and decide delivery vs shipping. |
+| `QA` | The order is being prepared and checked. | Complete the checklist and verify routing. |
 | `PreDelivery` | Prep work is done and the order is ready to move. | Add to delivery run or route into shipping workflow. |
 | `InDelivery` | The order is on a vehicle for a local delivery. | Capture signature / complete delivery. |
 | `Shipping` | The order is in the dock / carrier workflow. | Move through shipping stages until carrier handoff. |
@@ -145,6 +145,7 @@ This is the practical "what do we do next?" view for staff and leads.
 ```mermaid
 flowchart LR
     Picked --> QA
+    QA --> Shipping
     QA --> PreDelivery
     PreDelivery --> InDelivery
     PreDelivery --> Shipping
@@ -168,7 +169,7 @@ Picked -> QA -> PreDelivery -> InDelivery -> Delivered
 
 **Shipping**:
 ```
-Picked -> QA -> PreDelivery -> Shipping -> Delivered
+Picked -> QA -> Shipping -> Delivered
               -> Issue -> Picked/PreDelivery
 ```
 
@@ -180,12 +181,12 @@ Valid transitions enforced by `_is_valid_transition()`:
 
 | From | Valid To |
 |------|----------|
-| Picked | QA, PreDelivery, Issue |
-| QA | PreDelivery, Issue |
+| Picked | QA, PreDelivery, Shipping, Issue |
+| QA | PreDelivery, Shipping, Issue |
 | PreDelivery | InDelivery, Shipping, Issue |
 | InDelivery | Delivered, Issue |
 | Shipping | Delivered, Issue |
-| Issue | Picked, PreDelivery |
+| Issue | Picked, QA, PreDelivery |
 | Delivered | (terminal) |
 
 ## QA Checklist System
@@ -208,14 +209,11 @@ In-app quality assurance replacing Google Forms with workflow routing.
 | Packing Slip | Verify packing slip accuracy |
 | Box Labeling | Verify box labels |
 | QA Signature | Technician sign-off |
-| **Delivery Method** | Select "Delivery" or "Shipping" |
+| **Delivery Method** | Verify the delivery or shipping route on the checklist |
 
 ### Workflow Routing
 
-The **Delivery Method** selection determines workflow path:
-
-- **"Delivery"**: Order follows local delivery workflow -> `InDelivery`
-- **"Shipping"**: Order follows shipping workflow -> `Shipping`
+After QA, local deliveries enter **Pre-Delivery** and carrier orders enter **Shipping**.
 
 ### Prep Step Gating
 
@@ -291,48 +289,20 @@ On completion:
 
 ## Shipping Workflow
 
-### Overview
+Orders routed to Shipping appear in **Ready orders** after QA. Use the
+[FedEx shipping guide](../fedex-shipping.md) for packing, label creation and handoff.
 
-Structured workflow for orders requiring external shipping.
+| Stage | What it means |
+| --- | --- |
+| Work Area | Staff can pack units and prepare labels. |
+| Dock | Packed boxes are waiting for the carrier. This stage is optional. |
+| Shipped | TechHub records the handoff time and user, then sets the order to Delivered. |
 
-**Page**: `frontend/src/pages/Shipping.tsx`
+**Mark Shipped** works from Work Area or Dock. A saved FedEx shipment uses one
+confirmation for all its orders. Each order receives tracking for its own boxes.
+Orders without a FedEx shipment retain their individual handoff action.
 
-### Shipping Stages
-
-```
-Work Area -> At Dock -> Shipped to Carrier -> Delivered
-```
-
-| Stage | Description |
-|-------|-------------|
-| `work_area` | Initial stage, order ready for shipping prep |
-| `dock` | Order physically prepared, awaiting carrier |
-| `shipped` | Handed to carrier with tracking info |
-
-### Stage Transitions
-
-**Blocking Requirements**:
-- Cannot skip stages (must progress sequentially)
-- Cannot proceed to Shipped without being at Dock
-- Carrier name required for Shipped transition
-- Tracking number optional but recommended
-
-### Shipping Data Model
-
-```python
-# Order shipping fields
-shipping_workflow_status: Enum       # work_area, dock, shipped
-shipping_workflow_status_updated_at: DateTime
-shipping_workflow_status_updated_by: String
-shipped_to_carrier_at: DateTime
-shipped_to_carrier_by: String
-carrier_name: String                 # FedEx, UPS, etc.
-tracking_number: String              # Carrier tracking number
-```
-
-### Automatic Delivery
-
-When order reaches `shipped` status, system automatically transitions to `Delivered`.
+**Dev uses FedEx sandbox.** Keep these labels off outgoing packages. Confirming **Mark Shipped** writes to the connected inFlow account and can fulfill picked units. Use only designated test orders for handoff.
 
 ## PDF Generation
 

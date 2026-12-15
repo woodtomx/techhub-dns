@@ -172,16 +172,13 @@ function PackingEditor({ data, orderId, refresh }: { data: Workspace; orderId: s
         </section>;
     }
     return <div className="space-y-6">
-        <section className="rounded-xl border border-border p-4 text-sm">
-            <strong>{data.orders.length} selected order(s)</strong>
-            <p>{data.orders.map(order => order.order_number).join(" · ")}</p>
+        <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-4 text-sm">
+            {data.orders.length > 1 && <p className="mb-2 font-medium">{data.orders.map(order => order.order_number).join(" · ")}</p>}
             {editable && locationOverride && <p role="status" className="mt-2 font-medium">Location override on. Verify the shared destination before saving.</p>}
             {!editable && shipment?.draft.location_override && <p>Admin location override used.</p>}
-        </section>
-        <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-4 text-sm">
             {live ? <><strong>FedEx production</strong> · {ratesOnly ? "Live label purchases disabled." : "Creating a shipment bills the FedEx account. Mark Shipped updates inFlow."}</>
-                : <><strong>FedEx sandbox</strong> · Test labels are invalid for real shipping.</>}
-            {!data.config.configured && <p className="mt-2">{isAdmin ? `Setup needed: ${data.config.missing.join(", ")}.` : "FedEx setup needs an administrator."} You can save packing while setup is completed.</p>}
+                : <><strong>FedEx sandbox</strong> · Labels are invalid for shipping.</>}
+            {!data.config.configured && <p className="mt-2">{isAdmin ? `Setup needed: ${data.config.missing.join(", ")}.` : "FedEx setup needs an administrator."}</p>}
         </div>
         {editable && !data.eligible && <p role="alert" className="text-sm">This order must complete shipping QA and be in the Shipping queue before a shipment can be created.</p>}
         {shipment?.last_error && <div role="alert" className="rounded-xl border border-destructive/50 p-4 text-sm">{shipment.last_error}</div>}
@@ -192,7 +189,7 @@ function PackingEditor({ data, orderId, refresh }: { data: Workspace; orderId: s
             {!!shipment.inflow_orders?.length && <section aria-label="inFlow shipping" className="space-y-2 text-sm">
                 <h3 className="font-semibold">inFlow Ship tab{preview ? " preview" : ""}</h3>
                 {preview && (live ? <p>Check every label, then use Mark Shipped in Ready orders to update inFlow.</p>
-                    : <p>Sandbox preview only. No orders were updated in inFlow. An admin can mark test orders shipped in Ready orders.</p>)}
+                    : <p>No orders were updated. Admin handoff sends tracking to inFlow.</p>)}
                 {shipment.inflow_orders.map(order => <div key={order.number} className="rounded-md border border-border p-3">
                     <strong>{order.number}</strong> · FedEx · {order.boxes.length} {order.boxes.length === 1 ? "box" : "boxes"}
                     {order.status !== "preview" && <span> · {{ synced: "Synced", pending: sandbox ? "Update unconfirmed" : "Pending", blocked: "Review needed", failed: "Update unconfirmed" }[order.status]}</span>}
@@ -220,9 +217,9 @@ function PackingEditor({ data, orderId, refresh }: { data: Workspace; orderId: s
         </section>}
         <fieldset disabled={!editable || busy || !data.eligible} className="min-w-0 space-y-6 disabled:opacity-70">
             <section className="rounded-xl border border-border p-5 space-y-4">
-                <div className="flex flex-wrap items-center justify-between gap-3"><h2 className="text-lg font-semibold">1. Assign products to packages</h2>
+                <div className="flex flex-wrap items-center justify-between gap-3"><h2 className="text-lg font-semibold">1. Pack items</h2>
                     <Link to="/shipping/products" className="text-sm underline">Product weights</Link></div>
-                {missingWeights && <p role="alert" className="text-sm text-amber-600">Some products need saved weights before shipment creation.</p>}
+                {missingWeights && <p role="alert" className="text-sm text-amber-600">Save missing product weights to continue.</p>}
                 <div className="overflow-x-auto"><table className="w-full text-left text-sm"><thead><tr><th className="p-2">Product / unit</th><th className="p-2">Weight (lb)</th><th className="p-2">Package</th></tr></thead><tbody>
                     {units.map(unit => <tr key={unit.key} className="border-t border-border"><td className="p-2"><span className="block text-xs text-muted-foreground">{unit.order_number}</span>{unit.name} <span className="text-muted-foreground">({unit.unit} of {unit.quantity})</span>
                         {unit.serial && <span className="block font-mono text-xs">Serial {unit.serial}</span>}</td><td className="p-2">{unit.weight_lb ?? "Missing"}</td>
@@ -231,24 +228,23 @@ function PackingEditor({ data, orderId, refresh }: { data: Workspace; orderId: s
                         </select></td></tr>)}
                 </tbody></table></div>
                 <Button variant="outline" aria-label="Add another box" onClick={() => addNumberedBox()}>Add another box ({nextBoxName(boxes)})</Button>
-                <p className="text-xs text-muted-foreground">{unassigned} unit(s) unassigned · {activeBoxes.length} package(s)</p>
+                <p className="text-xs text-muted-foreground">{unassigned} unassigned · {activeBoxes.length} {activeBoxes.length === 1 ? "package" : "packages"}</p>
             </section>
-            <section className="rounded-xl border border-border p-5 space-y-4"><h2 className="text-lg font-semibold">2. Calculated package weights</h2>
-                {activeBoxes.length === 0 && <p className="text-sm">Assign products above to configure their boxes.</p>}
+            <section className="rounded-xl border border-border p-5 space-y-4"><h2 className="text-lg font-semibold">2. Box weights</h2>
+                {activeBoxes.length === 0 && <p className="text-sm">No boxes assigned.</p>}
                 {activeBoxes.map(box => {
                     const productWeight = units.filter(unit => assignments[unit.key] === box.key).reduce((sum, unit) => sum + (unit.weight_lb ?? 0), 0);
                     return <div key={box.key} className="rounded-lg bg-muted/30 p-4 space-y-3">
                         <label className="block text-sm">Package name<Input maxLength={80} value={box.name} onChange={e => changeBox(box.key, { name: e.target.value })} className="mt-1 max-w-sm" /></label>
-                        {box.use_as_box && <p className="text-xs">Uses the product’s existing carton.</p>}
                         <p className="text-sm"><strong>FedEx weight: {productWeight.toFixed(3)} lb</strong></p>
                     </div>;
                 })}
             </section>
-            <section className="rounded-xl border border-border p-5 space-y-4"><h2 className="text-lg font-semibold">3. Confirm recipient</h2>
+            <section className="rounded-xl border border-border p-5 space-y-4"><h2 className="text-lg font-semibold">3. Recipient</h2>
                 <div className="grid gap-4 lg:grid-cols-2">
                     <OriginalOrderDeliveryDetails orders={data.orders} />
                 <div className="rounded-lg bg-muted/30 p-4 space-y-3">
-                    <label className="block text-sm">Search saved contacts<Input aria-label="Search FedEx contacts" placeholder="Search city, location, name, or address…" value={contactSearch} onChange={e => setContactSearch(e.target.value)} /></label>
+                    <Input aria-label="Search FedEx contacts" placeholder="Search city, location, name, or address…" value={contactSearch} onChange={e => setContactSearch(e.target.value)} />
                     <label className="block text-sm font-medium">Ship to saved FedEx contact<select aria-label="Ship to saved FedEx contact" className="mt-1 block w-full rounded-md border border-input bg-background p-3 font-normal" disabled={contactsQuery.isPending} value={manualOverride ? "" : selectedContact} onChange={e => {
                         const contact = contacts.find(item => item.id === e.target.value);
                         setSelectedContact(e.target.value); setManualOverride(false); setDirty(true);
@@ -259,7 +255,7 @@ function PackingEditor({ data, orderId, refresh }: { data: Workspace; orderId: s
                         {contacts.map(contact => <option key={contact.id} value={contact.id}>{contact.label} · {contact.recipient.city} · {contact.recipient.address1}{contact.recipient.address2 ? `, ${contact.recipient.address2}` : ""}</option>)}
                     </select></label>
                     {contactsQuery.isError && <p role="alert" className="text-sm text-destructive">Could not load saved contacts. <Button variant="outline" disabled={contactsQuery.isFetching} onClick={() => void contactsQuery.refetch()}>Retry contacts</Button></p>}
-                    {contactsQuery.isSuccess && contacts.length === 0 && <p className="text-sm">No matching contacts. Try another city or name, or ask an admin to update the shared address book.</p>}
+                    {contactsQuery.isSuccess && contacts.length === 0 && <p className="text-sm">No matching contacts.</p>}
                     {contactChanged && !manualOverride && <p role="alert" className="text-sm text-amber-700">This saved contact changed. Use its updated details, then save packing and refresh the price. <Button variant="outline" onClick={() => { if (savedContact) { setRecipient({ ...savedContact.recipient }); setDirty(true); } }}>Use updated contact</Button></p>}
                     <div className="flex flex-wrap items-center gap-4"><Button variant="outline" disabled={contactsQuery.isFetching} onClick={() => void contactsQuery.refetch()}>{contactsQuery.isFetching ? "Loading contacts…" : "Refresh contacts"}</Button><Link to="/shipping/contacts" className="text-sm underline">Manage address book</Link></div>
                 </div>
@@ -276,10 +272,12 @@ function PackingEditor({ data, orderId, refresh }: { data: Workspace; orderId: s
             <Button disabled={busy || !recipientAllowed || missingWeights || unassigned > 0 || activeBoxes.length === 0} onClick={() => save.mutate()}>{save.isPending ? "Saving…" : "Save packing & review totals"}</Button>
         </fieldset>
         {editable && shipment && !dirty && <section className="rounded-xl border border-border p-5 space-y-3">
-            <h2 className="text-lg font-semibold">Saved shipment review</h2>
-            {shipment.draft.computed_boxes?.map((box, index) => <p key={index} className="text-sm">{box.name}: {box.items.reduce((sum, item) => sum + item.quantity, 0)} unit(s), {box.shipping_weight_lb} lb</p>)}
+            <h2 className="text-lg font-semibold">4. Lowest FedEx rate</h2>
+            {shipment.draft.computed_boxes?.map((box, index) => {
+                const count = box.items.reduce((sum, item) => sum + item.quantity, 0);
+                return <p key={index} className="text-sm">{box.name} · {count} {count === 1 ? "unit" : "units"} · {box.shipping_weight_lb} lb</p>;
+            })}
             <p className="text-sm">{shipment.draft.recipient.name} · {shipment.draft.recipient.address1}, {shipment.draft.recipient.city}, {shipment.draft.recipient.state} {shipment.draft.recipient.postal_code}</p>
-            <h2 className="pt-3 text-lg font-semibold">4. Lowest-price FedEx service</h2>
             <Button variant="outline" disabled={!data.config.configured || !data.eligible || !recipientAllowed || busy} onClick={() => rates.mutate()}>{rates.isPending ? "Getting FedEx prices…" : quote ? "Refresh FedEx prices" : "Get FedEx prices"}</Button>
             {selectedRate && !quoteExpired && <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border p-4 text-sm">
                 <span>{selectedRate.name}</span>
@@ -289,7 +287,7 @@ function PackingEditor({ data, orderId, refresh }: { data: Workspace; orderId: s
             <Button disabled={ratesOnly || !data.config.configured || !data.eligible || !recipientAllowed || busy || !selectedRate || quoteExpired} onClick={() => setConfirm(true)}>{live ? "Review live FedEx shipment" : "Create FedEx sandbox shipment & print labels"}</Button>
         </section>}
         <Dialog open={confirm} onOpenChange={value => { if (!create.isPending) setConfirm(value); }}><DialogContent><DialogHeader><DialogTitle>{highCost ? "Hey, are you sure?" : live ? "Create a live FedEx shipment?" : "Create sandbox shipment?"}</DialogTitle></DialogHeader>
-            <DialogDescription>{highCost && <>Shipping costs {price(selectedRate!.amount, selectedRate!.currency)}, which is over $100. </>}Orders {data.orders.map(order => order.order_number).join(", ")} for {shipment?.draft.recipient.name} at {shipment?.draft.recipient.address1}, {shipment?.draft.recipient.address2} {shipment?.draft.recipient.city}, {shipment?.draft.recipient.state} {shipment?.draft.recipient.postal_code}. {selectedRate?.name} (estimated {selectedRate ? price(selectedRate.amount, selectedRate.currency) : "price unavailable"}) · {activeBoxes.length} box(es). {live ? "This bills your FedEx account, queues one real label per box and leaves the order ready for carrier handoff." : "FedEx sandbox will queue one test label per box for the Brother QL-1110NWB."}</DialogDescription>
+            <DialogDescription>{highCost && <>Shipping costs {price(selectedRate!.amount, selectedRate!.currency)}, which is over $100. </>}Orders {data.orders.map(order => order.order_number).join(", ")} for {shipment?.draft.recipient.name} at {shipment?.draft.recipient.address1}, {shipment?.draft.recipient.address2} {shipment?.draft.recipient.city}, {shipment?.draft.recipient.state} {shipment?.draft.recipient.postal_code}. {selectedRate?.name} (estimated {selectedRate ? price(selectedRate.amount, selectedRate.currency) : "price unavailable"}) · {activeBoxes.length} {activeBoxes.length === 1 ? "box" : "boxes"}. {live ? "This bills your FedEx account, queues one real label per box and leaves the order ready for carrier handoff." : "FedEx sandbox will queue one test label per box for the Brother QL-1110NWB."}</DialogDescription>
             <DialogFooter><Button variant="outline" disabled={create.isPending} onClick={() => setConfirm(false)}>Back</Button><Button disabled={ratesOnly || create.isPending || !selectedRate || quoteExpired} onClick={() => create.mutate(highCost)}>{create.isPending ? "Creating…" : live ? "Buy FedEx labels" : highCost ? "Yes, create shipment" : "Create test shipment"}</Button></DialogFooter>
         </DialogContent></Dialog>
     </div>;

@@ -43,8 +43,7 @@ export default function ShippingProducts() {
         (!missingOnly || product.weight_lb === null) && `${product.name} ${product.sku}`.toLowerCase().includes(search.toLowerCase()));
     return <div className="mx-auto max-w-5xl space-y-6">
         <Link to="/shipping" className="text-sm underline">← Shipping queue</Link>
-        <div><h1 className="text-2xl font-semibold">Product shipping weights</h1>
-            <p className="mt-2 text-sm text-muted-foreground">Active products from the last inFlow refresh. Enter pounds per unit, including any manufacturer packaging that stays on the product.</p></div>
+        <h1 className="text-2xl font-semibold">Product shipping weights</h1>
         {isAdmin && <WeightImport onSaved={refresh} refreshing={importing.isPending}
             hasCatalog={!!query.data?.length} onRefresh={() => importing.mutate()} />}
         <div className="flex flex-wrap items-center gap-4">

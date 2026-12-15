@@ -13,6 +13,7 @@ Entry point for the TechHub Delivery Workflow documentation. Use the audience cu
 
 ### Guide
 - [Workflows and lifecycle](workflows.md)
+- [FedEx shipping](../fedex-shipping.md)
 - [Operations](operations.md)
 - [Product requirements (PRD)](../app-flow.md)
 
@@ -24,6 +25,7 @@ Entry point for the TechHub Delivery Workflow documentation. Use the audience cu
 - [Troubleshooting](../reference/troubleshooting.md)
 
 ### Setup
+- [FedEx configuration and Brother printer](../setup/fedex.md)
 - [Deployment](../setup/deployment.md)
 - [Authentication](../setup/authentication.md)
 - [Teams notifications](../setup/teams-notifications.md)
