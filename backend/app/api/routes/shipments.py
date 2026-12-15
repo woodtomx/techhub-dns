@@ -1,4 +1,4 @@
-"""Authenticated packing, product weights, and FedEx sandbox shipping."""
+"""Authenticated packing, product weights, and FedEx shipping."""
 
 import json
 from io import BytesIO
@@ -7,15 +7,24 @@ from flask import Blueprint, g, jsonify, request, send_file
 from pydantic import ValidationError as SchemaError
 
 from app.api.auth_middleware import is_current_user_admin, is_dev_auth_bypass_enabled, require_admin, require_auth
-from app.api.routes.label_printer import DEV_CHECKOUT, DEV_HOST, DEV_ORIGIN
 from app.database import get_db
-from app.schemas.shipment import InflowSyncRequest, PackingDraft, PackingRelease, ProductWeightUpdate, ShipmentCreate, ShipmentCreationRequest
+from app.api.routes.label_printer import DEV_CHECKOUT, DEV_HOST, DEV_ORIGIN
+from app.schemas.shipment import PackingDraft, PackingRelease, ProductWeightUpdate, ShipmentCreate, ShipmentCreationRequest, ShipmentHandoff
 from app.services.shipment_service import ShipmentService
 from app.services.shipping_contacts import MAX_CSV_BYTES, import_fedex_contacts, saved_fedex_contacts
 from app.services.shipping_weights import MAX_WEIGHT_BYTES, weight_import
 from app.utils.exceptions import ValidationError
 
 bp = Blueprint("shipments", __name__, url_prefix="/api/shipping")
+
+
+@bp.before_request
+def protect_demo_handoff():
+    if request.endpoint in {"shipments.handoff", "shipments.retry_inflow"}:
+        if (not DEV_CHECKOUT or is_dev_auth_bypass_enabled() or not is_current_user_admin()
+                or request.host.lower() not in {DEV_HOST, f"{DEV_HOST}:443"}
+                or not request.is_json or request.headers.get("Origin") != DEV_ORIGIN):
+            return jsonify(error="Test handoff requires an administrator signed in on TechHub dev."), 403
 
 
 def parse(schema):
@@ -29,15 +38,6 @@ def parse(schema):
 
 def actor():
     return str(getattr(g, "user_email", None) or g.user_id)
-
-
-def shipment_service(db):
-    """Limit writes of sandbox tracking to signed-in admins on the dev deployment."""
-    admin = is_current_user_admin()
-    allowed = (admin and DEV_CHECKOUT and not is_dev_auth_bypass_enabled()
-               and request.host.lower() in {DEV_HOST, f"{DEV_HOST}:443"}
-               and (request.method == "GET" or (request.is_json and request.headers.get("Origin") == DEV_ORIGIN)))
-    return ShipmentService(db, is_admin=admin, allow_test_sync=allowed)
 
 
 @bp.get("/products")
@@ -87,7 +87,7 @@ def import_weights(apply=False):
 def workspace(order_id):
     with get_db() as db:
         selected_ids = [value for value in request.args.get("orders", "").split(",") if value]
-        return jsonify(shipment_service(db).workspace(order_id, selected_ids or None, request.args.get("contact")))
+        return jsonify(ShipmentService(db, is_admin=is_current_user_admin()).workspace(order_id, selected_ids or None, request.args.get("contact")))
 
 
 @bp.get("/queue")
@@ -157,20 +157,33 @@ def release_packing(order_id):
 def create_shipment(order_id):
     payload = parse(ShipmentCreationRequest)
     with get_db() as db:
-        service = shipment_service(db)
+        service = ShipmentService(db, is_admin=is_current_user_admin())
         return jsonify(service.serialize(service.create(
             order_id, payload.expected_revision, actor(), confirm_high_shipping_cost=payload.confirm_high_shipping_cost,
-            confirmed_test_shipment_id=payload.confirmed_test_shipment_id), db))
+            confirmed_production_shipment_id=payload.confirmed_production_shipment_id), db))
+
+
+@bp.post("/orders/<order_id>/handoff")
+@require_auth
+def handoff(order_id):
+    from app.services.print_job_service import emit_orders_update
+
+    payload = parse(ShipmentHandoff)
+    with get_db() as db:
+        service = ShipmentService(db, is_admin=is_current_user_admin())
+        shipment = service.handoff(order_id, payload.shipment_id, payload.expected_revision, payload.order_ids, actor())
+        result = service.serialize(shipment, db)
+    emit_orders_update("FedEx carrier handoff recorded")
+    return jsonify(result)
 
 
 @bp.post("/orders/<order_id>/inflow-sync")
 @require_auth
 def retry_inflow(order_id):
-    payload = parse(InflowSyncRequest)
+    payload = parse(ShipmentCreate)
     with get_db() as db:
-        service = shipment_service(db)
-        return jsonify(service.serialize(service.retry_inflow(
-            order_id, payload.expected_revision, actor(), confirmed_test_shipment_id=payload.confirmed_test_shipment_id), db))
+        service = ShipmentService(db, is_admin=is_current_user_admin())
+        return jsonify(service.serialize(service.retry_inflow(order_id, payload.expected_revision, actor()), db))
 
 
 @bp.post("/orders/<order_id>/rates")
@@ -193,7 +206,7 @@ def label(order_id, index):
             raise ValidationError("Create the shipment first")
         original = request.args.get("original") == "1"
         return send_file(BytesIO(service.label(shipment.id, index, original=original)), mimetype="application/pdf",
-                         download_name=f"{'carrier-original' if original else 'sandbox-4x6'}-{order_id}-box-{index + 1}.pdf", as_attachment=True)
+                         download_name=f"{'carrier-original' if original else shipment.environment + '-4x6'}-{order_id}-box-{index + 1}.pdf", as_attachment=True)
 
 
 @bp.post("/orders/<order_id>/labels/<int:index>/print")

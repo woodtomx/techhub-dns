@@ -3356,6 +3356,7 @@ class OrderService:
         tracking_number: Optional[str] = None,
         updated_by: Optional[str] = None,
         expected_updated_at: Optional[datetime] = None,
+        *, fedex_batch: bool = False,
     ) -> Order:
         """Transition shipping workflow status with validation"""
         order_id_str = str(order_id)
@@ -3403,6 +3404,10 @@ class OrderService:
         order.updated_at = datetime.utcnow()
 
         if new_status == ShippingWorkflowStatus.SHIPPED:
+            if not fedex_batch:
+                from app.services.shipment_service import ShipmentService
+                if ShipmentService(self.db).get(order_id_str):
+                    raise ValidationError("Refresh Shipping and confirm the complete FedEx shipment first.")
             order.shipped_to_carrier_at = datetime.utcnow()
             order.shipped_to_carrier_by = updated_by
             if carrier_name:
@@ -3413,8 +3418,9 @@ class OrderService:
             # Auto-transition to Delivered status when shipped
             old_status = order.status
             order.status = OrderStatus.DELIVERED.value
-            # Clean up local document files now that delivery is complete
-            self._cleanup_order_documents(order)
+            # A FedEx batch cleans up only after all members commit.
+            if not fedex_batch:
+                self._cleanup_order_documents(order)
 
             # Create AuditLog entry for timeline display
             audit_log = AuditLog(
@@ -3438,8 +3444,9 @@ class OrderService:
                 },
             )
 
-        self.db.commit()
-        self.db.refresh(order)
+        if not fedex_batch:
+            self.db.commit()
+            self.db.refresh(order)
 
         # Also log to system audit log for full traceability
         audit_service = AuditService(self.db)

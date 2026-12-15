@@ -8,7 +8,6 @@ import pytest
 from app.models.order import Order
 from app.models.print_job import PrintJob
 from app.services.inflow_service import InflowService
-from app.services.shipment_service import ShipmentService
 from app.utils.exceptions import ConflictError, ValidationError
 from test_shipments import box, carrier_reply, combined_plan, db, destination_orders, line, plan, service
 
@@ -35,14 +34,17 @@ def remote(monkeypatch):
     return orders, writes
 
 
-def create(db, draft, environment="production", reply=None):
-    svc = service(db)
+def create(db, draft, environment="sandbox", reply=None, *, handoff=True):
+    svc = service(db, is_admin=True)
     svc.carrier.environment = environment
     svc.carrier.create_shipment.return_value = reply or carrier_reply(len(draft.boxes))
     db.commit()
     saved = svc.save_draft("order-1", draft, "staff")
     svc.quote_rates("order-1", saved.revision, "staff")
-    return svc, svc.create("order-1", saved.revision, "staff")
+    saved = svc.create("order-1", saved.revision, "staff", confirmed_production_shipment_id=saved.id if environment == "production" else None)
+    if handoff:
+        saved = svc.handoff("order-1", saved.id, saved.revision, saved.draft.get("order_ids") or ["order-1"], "staff")
+    return svc, saved
 
 
 def rows(svc, shipment):
@@ -51,7 +53,7 @@ def rows(svc, shipment):
 
 def test_sandbox_defaults_to_preview_and_rejects_mismatched_environment(db):
     with patch.object(InflowService, "get_order_by_id_sync") as read, patch.object(InflowService, "put_shipping_lines_sync") as write:
-        svc, saved = create(db, plan(), environment="sandbox")
+        svc, saved = create(db, plan(), environment="sandbox", handoff=False)
         preview = rows(svc, saved)[0]
         assert preview["status"] == "preview"
         assert preview["boxes"][0]["tracking"] == "tracking-0"
@@ -65,86 +67,32 @@ def test_sandbox_defaults_to_preview_and_rejects_mismatched_environment(db):
         assert not db.get(Order, "order-1").tracking_number
 
 
-def test_dev_admin_confirms_new_labels_and_writes_after_the_print_queue_commits(db, remote):
+@pytest.mark.parametrize("status", ["pending", "failed", "synced"])
+def test_old_sandbox_updates_are_read_only_even_for_admins(db, remote, status):
     orders, writes = remote
     orders["sales"] = live(db.get(Order, "order-1"), "sales")
-    carrier = service(db).carrier
-    svc = ShipmentService(db, carrier, is_admin=True, allow_test_sync=True)
+    svc, saved = create(db, plan(), environment="sandbox", handoff=False)
+    svc.is_admin = True
+    row = {**rows(svc, saved)[0], "sales_id": "sales", "status": status}
+    saved.draft = {**saved.draft, "inflow_sync": {"orders": {"order-1": row}, "plans": {"sales": {}}}}
     db.commit()
-    saved = svc.save_draft("order-1", plan(), "admin")
-    svc.quote_rates("order-1", saved.revision, "admin")
-    with pytest.raises(ConflictError):
-        svc.create("order-1", saved.revision, "admin", confirmed_test_shipment_id="stale")
-    carrier.create_shipment.assert_not_called()
-    original = InflowService.put_shipping_lines_sync
-
-    def verify_saved(self, payload):
-        from sqlalchemy.orm import Session
-        with Session(db.bind) as check:
-            assert check.query(PrintJob).count() == 1
-        original(self, payload)
-
-    with patch.object(InflowService, "put_shipping_lines_sync", verify_saved):
-        saved = svc.create("order-1", saved.revision, "admin", confirmed_test_shipment_id=saved.id)
-    assert saved.environment == "sandbox" and rows(svc, saved)[0]["status"] == "synced"
-    assert len(writes) == 1 and writes[0]["showShipping"]
-    assert not db.get(Order, "order-1").tracking_number
-    assert "inflow_sync" not in svc.serialize(saved, db)["draft"]
+    with patch.object(InflowService, "get_order_by_id_sync") as read:
+        view = svc.workspace("order-1")
+        assert view["shipment"]["inflow_orders"][0]["status"] == status
+        assert "inflow_sync" not in view["shipment"]["draft"]
+        assert "can_sync_test_orders" not in view
+        with pytest.raises(ConflictError, match="dev handoff"):
+            svc.retry_inflow("order-1", saved.revision, "admin")
+        read.assert_not_called()
+    assert not writes and db.query(PrintJob).count() == 1
 
 
-def test_historical_shipped_partial_order_syncs_six_of_nine_once_after_pick_unlock(db, remote):
-    from datetime import datetime
-    orders, writes = remote
-    local = db.get(Order, "order-1")
-    local.parent_order_id = "prior"
-    local.inflow_data = {"lines": [line("laptop", 6)], "pickLines": [line("laptop", 6)]}
-    orders["sales"] = {**live(local, "sales"), "lines": [line("laptop", 9)], "isPicking": True}
-    boxes = [dict(box([{"product_id": "laptop", "quantity": count}]), name=name)
-             for count, name in [(4, "Box 1"), (2, "Box 2")]]
-    svc, saved = create(db, plan(boxes), environment="sandbox")
-    local.status, local.shipping_workflow_status = "delivered", "shipped"
-    saved.updated_at = datetime(2026, 12, 14, 12)
-    db.commit()
-    admin = ShipmentService(db, svc.carrier, is_admin=True, allow_test_sync=True)
-    assert not admin.workspace(local.id)["eligible"]
-    for caller, identifier in [(svc, saved.id), (admin, None), (admin, "wrong-id")]:
-        with pytest.raises(ConflictError):
-            caller.retry_inflow(local.id, saved.revision, "user", confirmed_test_shipment_id=identifier)
-    assert not saved.draft.get("inflow_sync")
-
-    def send():
-        admin.retry_inflow(local.id, saved.revision, "admin", confirmed_test_shipment_id=saved.id)
-        return admin.workspace(local.id)["shipment"]["inflow_orders"][0]
-
-    assert "Picking is active" in send()["error"] and not writes
-    orders["sales"]["isPicking"] = False
-    assert send()["status"] == send()["status"] == "synced"
-    assert len(writes) == 1 and svc.carrier.create_shipment.call_count == 1
-    assert db.query(PrintJob).count() == 2 and local.status == "delivered"
-    assert [int(p["quantity"]["standardQuantity"]) for p in writes[0]["packLines"]] == [4, 2]
-    assert [p["trackingNumber"] for p in writes[0]["shipLines"]] == ["tracking-0", "tracking-1"]
-    assert all(p["shippedDate"] == "2026-12-14T12:00:00Z" for p in writes[0]["shipLines"])
-    assert "pickLines" not in writes[0] and "lines" not in writes[0]
-
-
-@pytest.mark.parametrize("admin,checkout,host,origin,bypass,expected", [
-    (True, True, "dev", "dev", False, True),
-    (False, True, "dev", "dev", False, False),
-    (True, False, "dev", "dev", False, False),
-    (True, True, "main", "dev", False, False),
-    (True, True, "dev", "main", False, False),
-    (True, True, "dev", "dev", True, False),
-])
-def test_test_order_write_boundary(db, monkeypatch, admin, checkout, host, origin, bypass, expected):
-    from flask import Flask
-    from app.api.routes import shipments
-    monkeypatch.setattr(shipments, "is_current_user_admin", lambda: admin)
-    monkeypatch.setattr(shipments, "DEV_CHECKOUT", checkout)
-    monkeypatch.setattr(shipments, "is_dev_auth_bypass_enabled", lambda: bypass)
-    urls = {"dev": shipments.DEV_ORIGIN, "main": "https://techhub.pythonanywhere.com"}
-    with Flask(__name__).test_request_context("/", base_url=urls[host], method="POST", json={},
-                                              headers={"Origin": urls[origin]}):
-        assert shipments.shipment_service(db).allow_test_sync is expected
+def test_stale_test_sync_requests_are_rejected():
+    from pydantic import ValidationError as SchemaError
+    from app.schemas.shipment import ShipmentCreate, ShipmentCreationRequest
+    for schema in (ShipmentCreate, ShipmentCreationRequest):
+        with pytest.raises(SchemaError, match="confirmed_test_shipment_id"):
+            schema.model_validate({"expected_revision": 1, "confirmed_test_shipment_id": "legacy"})
 
 
 def test_multiple_boxes_preserve_prior_shipments_serials_and_piece_sequence(db, remote):
@@ -173,9 +121,9 @@ def test_multiple_boxes_preserve_prior_shipments_serials_and_piece_sequence(db, 
         assert ship["carrier"] == "FedEx" and ship["shippedDate"]
         assert ship["containers"] == [pack["containerNumber"]]
         assert pack["quantity"]["serialNumbers"] == [serial]
-    assert local.status == "shipping" and not local.shipped_to_carrier_at
+    assert local.status == "delivered" and local.shipped_to_carrier_at
     assert local.carrier_name == "FedEx" and local.tracking_number == "tracking-0"
-    svc.create(local.id, saved.revision, "staff")
+    assert saved.draft["inflow_sync"]["handoff"]
     svc.retry_inflow(local.id, saved.revision, "staff")
     assert len(writes) == 1 and svc.carrier.create_shipment.call_count == 1
 
@@ -253,7 +201,7 @@ def test_retry_skips_the_confirmed_order_in_a_shared_box(db, remote):
     assert db.query(PrintJob).count() == 1 and svc.carrier.create_shipment.call_count == 1
 
 
-@pytest.mark.parametrize("change", [{"isCancelled": True}, {"pickLines": []}, {"timestamp": None},
+@pytest.mark.parametrize("change", [{"isCancelled": True}, {"isPicking": True}, {"pickLines": []}, {"timestamp": None},
                                     {"shipLines": [{"trackingNumber": "tracking-0", "containers": ["other"]}]}])
 def test_live_conflict_leaves_labels_and_blocks_write(db, remote, change):
     orders, writes = remote
@@ -271,3 +219,55 @@ def test_duplicate_serial_rejected_before_fedex(db):
     db.commit()
     with pytest.raises(ValidationError, match="serial"):
         create(db, plan([box([{"product_id": "laptop", "quantity": 2, "serial_numbers": ["B", "B"]}])]))
+
+
+def test_only_handoff_updates_inflow_and_never_reprints(db, remote):
+    orders, writes = remote
+    orders["sales"] = live(db.get(Order, "order-1"), "sales")
+    svc, saved = create(db, plan(), handoff=False)
+    rev = saved.revision
+    assert saved.status == "created" and not writes
+    assert rows(svc, saved)[0]["status"] == "preview"
+    with pytest.raises(ConflictError):
+        svc.retry_inflow("order-1", rev, "staff")
+    svc.queue_label(saved, 0, "staff")
+    assert not writes
+    svc.handoff("order-1", saved.id, rev, ["order-1"], "staff")
+    assert len(writes) == 1
+    with pytest.raises(ConflictError):
+        svc.handoff("order-1", saved.id, rev, ["order-1"], "staff")
+    svc.retry_inflow("order-1", saved.revision, "staff")
+    assert len(writes) == 1 and db.query(PrintJob).count() == 1
+
+
+def test_batch_requires_review_of_every_order(db, remote):
+    orders, writes = remote
+    a, b = destination_orders(db)
+    orders["a"], orders["b"] = live(a, "a"), live(b, "b")
+    svc, saved = create(db, combined_plan(db), handoff=False)
+    with pytest.raises(ConflictError):
+        svc.handoff(a.id, saved.id, saved.revision, [a.id], "staff")
+    assert a.status == b.status == "shipping" and not writes
+    svc.handoff(b.id, saved.id, saved.revision, [a.id, b.id], "staff")
+    assert a.status == b.status == "delivered" and len(writes) == 2
+
+
+def test_dev_handoff_requires_admin_origin_and_dev_site(monkeypatch):
+    from app.api.routes import shipments
+    from flask import Flask
+    app = Flask(__name__)
+    app.register_blueprint(shipments.bp)
+    monkeypatch.setattr(shipments, "DEV_CHECKOUT", True)
+    monkeypatch.setattr(shipments, "is_dev_auth_bypass_enabled", lambda: False)
+    dev = shipments.DEV_ORIGIN
+    live = "https://techhub.pythonanywhere.com"
+    for path in ("handoff", "inflow-sync"):
+        for admin, site, origin in [(False, dev, dev), (True, live, dev), (True, dev, live), (True, dev, dev)]:
+            monkeypatch.setattr(shipments, "is_current_user_admin", lambda: admin)
+            with app.test_request_context("/api/shipping/orders/x/" + path, base_url=site,
+                                          method="POST", headers={"Origin": origin}, json={}):
+                result = shipments.protect_demo_handoff()
+                if admin and site == origin == dev:
+                    assert result is None
+                else:
+                    assert result[1] == 403

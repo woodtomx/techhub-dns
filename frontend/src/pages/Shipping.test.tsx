@@ -10,7 +10,7 @@ import Shipping from "./Shipping";
 
 const auth = vi.hoisted(() => ({ isAdmin: false }));
 vi.mock("../contexts/AuthContext", () => ({ useAuth: () => auth }));
-vi.mock("../api/shipping", () => ({ shippingApi: { queue: vi.fn(), workspace: vi.fn(), releasePacking: vi.fn() } }));
+vi.mock("../api/shipping", () => ({ shippingApi: { queue: vi.fn(), handoff: vi.fn(), workspace: vi.fn(), releasePacking: vi.fn() } }));
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 const row = (id: string, number: string, city: string): ShippingQueueOrder => ({
     id, order_number: number, city, packing_location: city.toLowerCase() || null, recipient_name: "Example Requester",
@@ -245,4 +245,20 @@ it("does not offer plan clearing for created or uncertain shipments", async () =
     openQueue(); await screen.findByLabelText("Select TH-RESERVED");
     expect(screen.queryByRole("button", { name: /Clear packing plan/ })).not.toBeInTheDocument();
     expect(screen.queryByText(/draft/i)).not.toBeInTheDocument();
+});
+
+it("confirms all FedEx members once and posts one handoff without a sync step", async () => {
+    auth.isAdmin = true;
+    const members = [first, second].map(order => ({ ...order, shipment_id: "labelled", shipment_status: "created",
+        shipment_environment: "sandbox", shipment_revision: 3 }));
+    vi.mocked(shippingApi.queue).mockResolvedValue({ orders: members });
+    vi.mocked(shippingApi.handoff).mockResolvedValue({ order_ids: ["order-1", "order-2"],
+        inflow_orders: [{ status: "synced" }] } as Awaited<ReturnType<typeof shippingApi.handoff>>);
+    const user = openQueue();
+    await user.click((await screen.findAllByRole("button", { name: "Mark Shipped" }))[1]);
+    expect(screen.getByText("TH000178 · TH000196-P")).toBeInTheDocument();
+    expect(shippingApi.handoff).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "Confirm handoff" }));
+    expect(shippingApi.handoff).toHaveBeenCalledWith("order-1", "labelled", 3, ["order-1", "order-2"]);
+    expect(shippingApi.handoff).toHaveBeenCalledTimes(1);
 });

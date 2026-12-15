@@ -77,13 +77,11 @@ Sandbox tracking numbers and labels must not be used for real deliveries.
    one multi-package shipment and queues each package's 4 × 6 PDF label.
 8. Inspect tracking numbers and print status. Download or reprint the **saved** label
    when necessary. Reprinting does not create another shipment. A completed print
-   job means SumatraPDF returned success; physically check the label and barcode.
+   job means Windows accepted the job. Check the label and barcode.
 
-Creation and printing leave the existing order's Shipping/Work Area status intact.
-The optional dev admin test sync updates inFlow separately and can fulfill units
-in the connected account. Label printing by itself never triggers that update.
-The existing manual carrier-handoff action remains available for normal operations.
-The sandbox request specifies an existing scheduled pickup; it does not create one.
+Creating, downloading and printing labels leave the order in Shipping.
+At handoff a dev admin can record the test shipment in the connected inFlow
+account. Verify every order is a test before confirming.
 
 ## Combining orders by location
 
@@ -123,41 +121,34 @@ downloads remain available.
    A shows both tracking numbers. B shows only the Box 1 number. An item sent
    using **Use as box** gets its own container and tracking number.
 
-### Sending sandbox tracking to test orders
+### Dev demonstration
 
-**This writes to the connected inFlow account.** Verify every listed order
-is a test, including each member of a combined shipment. TechHub cannot infer
-this from an order number or product category. FedEx remains in sandbox.
+Use new test orders with matching picks, shipping QA and a saved recipient.
+End any finished picking session in inFlow, checking the picked quantity.
+Do not fulfill remaining units just to demonstrate a partial shipment.
+Check that the Brother agent is online. Save packing, get a price and create
+sandbox labels. Verify each printed barcode against the box. Keep test labels
+away from the dock. Windows queue acceptance does not prove physical output.
 
-- **Already marked shipped** — Sign in as an admin on
-  [TechHub dev](https://dev-techhub.pythonanywhere.com/shipping?tab=history).
-  Find the saved shipment in **Shipment history**, choose **Open shipment / labels**
-  and **Sync test orders to inFlow**. Check quantities and tracking, then choose
-  **Confirm test orders and sync**. Repeat for each test shipment you intend to
-  update. This does not create or reprint labels, reopen the order, or repeat a
-  handoff. A handoff without saved labels has no tracking to send.
-- **New labels** — In the creation dialog, check **Sync test orders to inFlow
-  after labels are saved** to run the update after labels and print jobs are
-  saved. Leaving it unchecked keeps the preview. If processing was interrupted,
-  finish the saved response and use the history action if it still shows preview.
-- **Picking is active** — Verify the picked units in inFlow. If picking for this
-  shipment is finished, end the active picking session there, verify the picked
-  quantities remain correct, then use **Retry inFlow only** in TechHub. For 6
-  picked out of 9, the saved boxes must account for those 6. Leave the other 3
-  unpicked. TechHub never ends a picking session automatically.
+In **Ready orders** a signed-in dev admin selects **Mark Shipped** on one
+member of the saved shipment. Review every listed order and **Confirm handoff**
+only if all are tests. This records Delivered locally and automatically sends
+the package data to the connected inFlow account. It can fulfill picked units.
+TechHub cannot infer test status from the order number. No automatic backfill
+is performed. Older inFlow updates stay in history.
 
-The server checks the dev checkout, host, same-origin JSON request, normal admin
-sign-in, shipment ID and revision. The feature needs existing inFlow read/write
-access. It adds no credentials, migration, printer setting or environment flag.
-Deployment and opening history send nothing. Production hosts cannot opt in.
+If a label is missing, check Windows and the Brother. A pending or claimed job
+can still print. When needed, open **Shipment history → Open shipment / labels**
+and use **Reprint saved label** for the affected box. This uses the same
+tracking number and leaves inFlow unchanged.
 
 ### Verification and recovery
 
 - The backend commits the labels and print jobs first. It then reads each affected
   inFlow sales order, verifies the available picks, and appends pack and ship lines
   using the current order timestamp. It sets the carrier to **FedEx**, the ship date
-  to the label creation date and the container to `FEDEX-<piece tracking number>`.
-  Normal TechHub delivery, pickup and **Mark Shipped** remain separate.
+  to the handoff date and the container to `FEDEX-<piece tracking number>`.
+  Normal TechHub delivery and pickup remain separate.
 - Each sales order gets only its own quantities and serials. Existing pack and ship
   lines stay in place. Multiple partial legs for one sales order share one update.
   Sandbox tracking stays on the shipment and the confirmed inFlow test order.

@@ -8,6 +8,7 @@ import { useAuth } from "../contexts/AuthContext";
 import { shippingApi } from "../api/shipping";
 import type { ShippingQueueOrder } from "../api/shipping";
 import { Button } from "../components/ui/button";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "../components/ui/dialog";
 import { Input } from "../components/ui/input";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "../components/ui/tabs";
 import { ShipmentHistory } from "../components/shipping/ShipmentHistory";
@@ -51,6 +52,29 @@ export default function Shipping() {
         // Reservations, a changed address or a restored URL can invalidate a selection.
         if (query.data && selectedIds.length !== selected.length) setSelected(selectedIds);
     }, [query.data, selectedIds, selected.length]);
+    const [batch, setBatch] = useState<ShippingQueueOrder[]>([]);
+    const fedexHandoff = useMutation({
+        mutationFn: (members: ShippingQueueOrder[]) => {
+            const first = members[0];
+            return shippingApi.handoff(first.id, first.shipment_id!, first.shipment_revision!, members.map(row => row.id));
+        },
+        onSuccess: shipment => {
+            if (shipment.inflow_orders?.length && shipment.inflow_orders.every(row => row.status === "synced")) {
+                toast.success("Marked shipped and confirmed tracking in inFlow");
+            } else {
+                toast.error("Handoff recorded. Open Shipment history to review the inFlow update.");
+                navigate(`/shipping/orders/${shipment.order_ids[0]}`);
+            }
+        },
+        onError: (error: unknown) => toast.error(extractApiErrorMessage(error, "Check Shipment history and inFlow before trying again.")),
+        onSettled: async (_data, _error, members) => {
+            setBatch([]);
+            client.removeQueries({ queryKey: ["shipping-workspace"] });
+            await Promise.all([client.invalidateQueries({ queryKey: ["shipping-queue"] }),
+                client.invalidateQueries({ queryKey: ["shipping-history"] }),
+                ...members.map(row => invalidateOrderQueries(client, row.id))]);
+        },
+    });
     const handoff = useMutation({
         mutationFn: (orderId: string) => ordersApi.updateShippingWorkflow(orderId, { status: ShippingWorkflowStatus.SHIPPED }),
         onSuccess: async (_data, orderId) => {
@@ -84,6 +108,21 @@ export default function Shipping() {
             <div className="flex flex-wrap gap-2"><Button variant="outline" onClick={() => navigate("/shipping/products")}>Product shipping weights</Button><Button variant="outline" onClick={() => navigate("/shipping/contacts")}>Manage address book</Button></div>
         </div>
         <Tabs value={tab} onValueChange={value => setParams(current => { const next = new URLSearchParams(current); if (value === "history") next.set("tab", "history"); else next.delete("tab"); return next; }, { replace: true })}>
+            <Dialog open={batch.length > 0} onOpenChange={open => { if (!open && !fedexHandoff.isPending) setBatch([]); }}>
+                <DialogContent>
+                    <DialogHeader><DialogTitle>Mark these test orders shipped?</DialogTitle></DialogHeader>
+                    <DialogDescription>
+                        Confirm every order below is a test. This marks them Delivered in TechHub and sends sandbox tracking to the connected inFlow account. It can fulfill picked units. Never send test boxes to FedEx.
+                    </DialogDescription>
+                    <p className="max-h-40 overflow-auto font-medium">{batch.map(row => row.order_number).join(" · ")}</p>
+                    <DialogFooter>
+                        <Button variant="outline" disabled={fedexHandoff.isPending} onClick={() => setBatch([])}>Back</Button>
+                        <Button disabled={!batch.length || fedexHandoff.isPending} onClick={() => fedexHandoff.mutate(batch)}>
+                            {fedexHandoff.isPending ? "Recording handoff…" : "Confirm handoff"}
+                        </Button>
+                    </DialogFooter>
+                </DialogContent>
+            </Dialog>
             <TabsList aria-label="Shipping views"><TabsTrigger value="ready">Ready orders</TabsTrigger><TabsTrigger value="history">Shipment history</TabsTrigger></TabsList>
             <TabsContent value="history"><ShipmentHistory /></TabsContent>
             <TabsContent value="ready" className="space-y-6">
@@ -118,7 +157,11 @@ export default function Shipping() {
                     <div className="flex flex-wrap items-center gap-2">{!order.delivery_details && <Link className="text-sm underline" to={`/orders/${order.id}`}>Order details</Link>}
                         {order.shipment_id && <Button size="sm" variant="outline" onClick={() => navigate(`/shipping/orders/${order.shipment_order_id ?? order.id}`)}>{["draft", "rejected"].includes(order.shipment_status ?? "") ? "Continue packing" : `Open shipment · ${shippingStatusLabel(order.shipment_status ?? "")}`}</Button>}
                         {order.shipment_id && ["draft", "rejected"].includes(order.shipment_status ?? "") && <Button size="sm" variant="outline" aria-label={`Clear packing plan for ${order.order_number}`} onClick={() => setPlanToClear(order)}>Clear packing plan</Button>}
-                        <Button size="sm" variant="outline" disabled={handoff.isPending} onClick={() => handoff.mutate(order.id)}>Mark Shipped</Button>
+                        {!order.shipment_id ?
+                            <Button size="sm" variant="outline" disabled={handoff.isPending} onClick={() => handoff.mutate(order.id)}>Mark Shipped</Button>
+                            : order.shipment_status === "created" && order.shipment_environment === "sandbox" && isAdmin &&
+                            <Button size="sm" variant="outline" disabled={fedexHandoff.isPending}
+                                onClick={() => setBatch(orders.filter(row => row.shipment_id === order.shipment_id))}>Mark Shipped</Button>}
                     </div>
                 </div>)}
             </section>

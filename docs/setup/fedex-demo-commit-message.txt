@@ -1,0 +1,15 @@
+Update inFlow automatically at FedEx handoff for dev test orders
+
+Replace the temporary creation checkbox and history sync action with a
+single Mark Shipped confirmation covering the full saved shipment.
+Require a signed-in dev admin, the correct site and the exact order set.
+Use only test orders because inFlow receives a real fulfillment update.
+
+Record the local handoff and per-box plan together, then send each sales
+order its FedEx containers, quantities, serials and tracking. Verify the
+result in inFlow. Keep failed updates recoverable without another label
+or print. Preserve existing historical results and individual handoffs
+for orders without FedEx packing.
+
+Keep FedEx in sandbox. Include service and UI tests plus operating notes.
+No new dependency, migration, printer pairing or environment edit.

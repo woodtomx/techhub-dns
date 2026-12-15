@@ -388,13 +388,13 @@ to see the **inFlow Ship tab preview**. Check each order's boxes and FedEx track
 numbers. A shared box appears under every order packed inside it. When inFlow
 provides serial numbers, match the displayed serial to the unit you pack.
 
-FedEx stays in sandbox. **Sync test orders to inFlow** is a real update to the
-connected inFlow account and can fulfill picked units. On TechHub dev, a signed-in
-admin can opt in when creating labels or confirm one saved shipment in history,
-including one already marked shipped. Verify every order is a test first.
-The default is preview only. Deployment never sends old shipments automatically.
-**Mark Shipped** records the TechHub handoff independently.
-See the [test sync and recovery guide](docs/fedex-shipping.md#inflow-ship-tab).
+For the dev demonstration, use only dedicated test orders. Check the labels
+and select **Shipping → Ready orders → Mark Shipped**. A dev admin reviews the
+entire batch and confirms handoff once. TechHub marks the listed orders
+Delivered and automatically sends box tracking to the connected inFlow
+account, which can fulfill picked units. The sandbox labels are invalid for
+real shipping. **Retry inFlow only** is available for unconfirmed handoffs.
+See [handoff and recovery](docs/fedex-shipping.md#inflow-ship-tab).
 
 ### Packing plans and shipment history
 

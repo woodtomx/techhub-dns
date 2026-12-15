@@ -58,12 +58,10 @@ function PackingEditor({ data, orderId, refresh }: { data: Workspace; orderId: s
     const [dirty, setDirty] = useState(false);
     const [confirm, setConfirm] = useState(false);
     const [selectedContact, setSelectedContact] = useState(shipment?.draft.contact_id ?? data.contact_id ?? "");
-    const [sendTest, setSendTest] = useState(false);
-    const [confirmSync, setConfirmSync] = useState(false);
-    const canSyncTest = isAdmin && data.can_sync_test_orders === true;
+    const live = data.config.environment === "production";
+    const ratesOnly = live && data.config.purchases_enabled !== true;
     const sandbox = shipment?.environment === "sandbox";
-    const preview = sandbox && shipment?.inflow_orders?.some(order => order.status === "preview");
-    const retryable = shipment?.inflow_orders?.some(order => ["pending", "failed"].includes(order.status));
+    const preview = shipment?.inflow_orders?.some(order => order.status === "preview");
     const [manualOverride, setManualOverride] = useState(shipment?.draft.manual_address_override ?? false);
     const location = useLocation();
     const [approved, setApproved] = useState(() => !!shipment?.draft.location_override ||
@@ -110,14 +108,12 @@ function PackingEditor({ data, orderId, refresh }: { data: Workspace; orderId: s
         onError: (error: unknown) => toast.error(extractApiErrorMessage(error, "Packing could not be saved")),
     });
     const create = useMutation({
-        mutationFn: (confirmedHighCost: boolean) => shippingApi.create(orderId, shipment?.revision ?? 0,
-            confirmedHighCost, canSyncTest && sendTest && confirm ? shipment?.id : undefined),
-        onSuccess: result => {
-            setConfirm(false); refresh();
-            if (result.status !== "created") toast.info(result.last_error ?? "Shipment is processing. Refresh for its current status.");
-            else if (sendTest && result.inflow_orders?.some(order => order.status !== "synced")) toast.error("Labels saved. Check the inFlow status below.");
-            else toast.success("FedEx sandbox labels saved and queued for the Brother printer");
-        },
+        mutationFn: (confirmedHighCost: boolean) => live
+            ? shippingApi.create(orderId, shipment!.revision, confirmedHighCost, shipment!.id)
+            : shippingApi.create(orderId, shipment?.revision ?? 0, confirmedHighCost),
+        onSuccess: result => { setConfirm(false); refresh(); if (result.status === "created") {
+            toast.success(live ? "FedEx labels saved and queued for the Brother printer" : "FedEx sandbox labels saved and queued for the Brother printer");
+        } else toast.info(result.last_error ?? "Shipment is processing. Refresh for its current status."); },
         onError: (error: unknown) => { setConfirm(false); refresh(); toast.error(extractApiErrorMessage(error, "Could not confirm shipment creation. Refresh its status before continuing.")); },
     });
     const download = useMutation({
@@ -135,15 +131,13 @@ function PackingEditor({ data, orderId, refresh }: { data: Workspace; orderId: s
         onError: (error: unknown) => toast.error(extractApiErrorMessage(error, "Could not retrieve FedEx prices")),
     });
     const sync = useMutation({
-        mutationFn: () => sandbox
-            ? shippingApi.retryInflow(orderId, shipment!.revision, shipment!.id)
-            : shippingApi.retryInflow(orderId, shipment!.revision),
+        mutationFn: () => shippingApi.retryInflow(orderId, shipment!.revision),
         onSuccess: result => {
             if (result.inflow_orders?.every(order => order.status === "synced")) toast.success("inFlow shipping confirmed");
             else toast.error("Some inFlow orders still need review.");
         },
         onError: (error: unknown) => toast.error(extractApiErrorMessage(error, "Check the saved shipment before retrying inFlow.")),
-        onSettled: () => { setConfirmSync(false); refresh(); },
+        onSettled: refresh,
     });
     const busy = save.isPending || create.isPending || rates.isPending || sync.isPending;
     const recipientAllowed = manualOverride ? isAdmin : !!selectedContact && !contactChanged;
@@ -151,7 +145,7 @@ function PackingEditor({ data, orderId, refresh }: { data: Workspace; orderId: s
     const selectedRate = quote?.options.find(option => option.service_type === shipment?.draft.service_type);
     const price = (amount: string, currency: string) => new Intl.NumberFormat("en-US", { style: "currency", currency }).format(Number(amount));
     const highCost = !!selectedRate && Number(selectedRate.amount) > 100;
-    const quoteExpired = !!quote && Date.parse(quote.expires_at) <= Date.now();
+    const quoteExpired = !!quote && (quote.environment !== data.config.environment || Date.parse(quote.expires_at) <= Date.now());
     const changeBox = (key: string, patch: Partial<BoxSettings>) => { setBoxes(current => current.map(box => box.key === key ? { ...box, ...patch } : box)); setDirty(true); };
     const addNumberedBox = (unitKey?: string) => {
         const name = nextBoxName(boxes);
@@ -185,10 +179,11 @@ function PackingEditor({ data, orderId, refresh }: { data: Workspace; orderId: s
             {!editable && shipment?.draft.location_override && <p>Admin location override used.</p>}
         </section>
         <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-4 text-sm">
-            <strong>FedEx sandbox</strong> — test labels are not valid for real shipping.
+            {live ? <><strong>FedEx production</strong> · {ratesOnly ? "Live label purchases disabled." : "Creating a shipment bills the FedEx account. Mark Shipped updates inFlow."}</>
+                : <><strong>FedEx sandbox</strong> · Test labels are invalid for real shipping.</>}
             {!data.config.configured && <p className="mt-2">{isAdmin ? `Setup needed: ${data.config.missing.join(", ")}.` : "FedEx setup needs an administrator."} You can save packing while setup is completed.</p>}
         </div>
-        {!data.eligible && <p role="alert" className="text-sm">This order must complete shipping QA and be in the Shipping queue before a shipment can be created.</p>}
+        {editable && !data.eligible && <p role="alert" className="text-sm">This order must complete shipping QA and be in the Shipping queue before a shipment can be created.</p>}
         {shipment?.last_error && <div role="alert" className="rounded-xl border border-destructive/50 p-4 text-sm">{shipment.last_error}</div>}
         {shipment && !editable && <section className="rounded-xl border border-border p-5 space-y-3">
             <h2 className="text-lg font-semibold">Shipment: {shippingStatusLabel(shipment.status)}</h2>
@@ -196,32 +191,20 @@ function PackingEditor({ data, orderId, refresh }: { data: Workspace; orderId: s
             {shipment.master_tracking_number && <p>Master tracking: <strong>{shipment.master_tracking_number}</strong></p>}
             {!!shipment.inflow_orders?.length && <section aria-label="inFlow shipping" className="space-y-2 text-sm">
                 <h3 className="font-semibold">inFlow Ship tab{preview ? " preview" : ""}</h3>
-                {preview && <p>Sandbox preview only. No orders were updated in inFlow.</p>}
+                {preview && (live ? <p>Check every label, then use Mark Shipped in Ready orders to update inFlow.</p>
+                    : <p>Sandbox preview only. No orders were updated in inFlow. An admin can mark test orders shipped in Ready orders.</p>)}
                 {shipment.inflow_orders.map(order => <div key={order.number} className="rounded-md border border-border p-3">
                     <strong>{order.number}</strong> · FedEx · {order.boxes.length} {order.boxes.length === 1 ? "box" : "boxes"}
-                    {order.status !== "preview" && <span> · {{ synced: "Synced", pending: "Pending", blocked: "Review needed", failed: "Update unconfirmed" }[order.status]}</span>}
+                    {order.status !== "preview" && <span> · {{ synced: "Synced", pending: sandbox ? "Update unconfirmed" : "Pending", blocked: "Review needed", failed: "Update unconfirmed" }[order.status]}</span>}
                     {order.boxes.map(box => <div key={box.sequence} className="mt-1 flex flex-wrap justify-between gap-2">
                         <span>{box.name} · {box.quantity} {box.quantity === 1 ? "unit" : "units"}</span>
                         <span className="font-mono">{box.tracking}</span>
                     </div>)}
-                    {order.error && <p role="alert" className="text-destructive">{order.error}</p>}
+                    {sandbox && !shipment.handoff_recorded && ["failed", "pending"].includes(order.status)
+                        ? <p className="text-muted-foreground">Historical result only. Check this order in inFlow.</p>
+                        : order.error && <p role="alert" className="text-destructive">{order.error}</p>}
                 </div>)}
-                {sandbox && canSyncTest && (preview || retryable) && <>
-                    <Button variant="outline" disabled={busy} onClick={() => setConfirmSync(true)}>
-                        {preview ? "Sync test orders to inFlow" : "Retry inFlow only"}
-                    </Button>
-                    <Dialog open={confirmSync} onOpenChange={value => { if (!sync.isPending) setConfirmSync(value); }}>
-                        <DialogContent><DialogHeader><DialogTitle>Update these test orders in inFlow?</DialogTitle></DialogHeader>
-                            <DialogDescription>This writes saved FedEx sandbox tracking to the connected inFlow account and may fulfill picked units. Confirm every listed order is a test order. No labels will be created or printed.</DialogDescription>
-                            <ul className="max-h-48 overflow-auto text-sm">{shipment.inflow_orders.filter(o => ["preview", "pending", "failed"].includes(o.status)).map(o =>
-                                <li key={o.number}>{o.number} · {o.boxes.reduce((sum, box) => sum + box.quantity, 0)} units · {o.boxes.map(box => box.tracking).join(", ")}</li>)}</ul>
-                            <DialogFooter><Button variant="outline" disabled={busy} onClick={() => setConfirmSync(false)}>Cancel</Button>
-                                <Button disabled={busy} onClick={() => sync.mutate()}>{sync.isPending ? "Updating…" : "Confirm test orders and sync"}</Button>
-                            </DialogFooter>
-                        </DialogContent>
-                    </Dialog>
-                </>}
-                {shipment.environment === "production" && retryable &&
+                {isAdmin && sandbox && shipment.handoff_recorded && shipment.inflow_orders.some(o => ["pending", "failed"].includes(o.status)) &&
                     <Button variant="outline" disabled={busy} onClick={() => sync.mutate()}>{sync.isPending ? "Checking inFlow…" : "Retry inFlow only"}</Button>}
             </section>}
             {shipment.status === "creating" && <p className="text-sm">FedEx creation was started. The app will not submit it again. If it stays here after a server interruption, ask an admin to reconcile transaction {shipment.id} with FedEx.</p>}
@@ -303,15 +286,11 @@ function PackingEditor({ data, orderId, refresh }: { data: Workspace; orderId: s
                 <strong>{price(selectedRate.amount, selectedRate.currency)}</strong>
             </div>}
             {quoteExpired && <p role="alert" className="text-sm text-amber-600">Prices expired. Refresh before creating the shipment.</p>}
-            <Button disabled={!data.config.configured || !data.eligible || !recipientAllowed || busy || !selectedRate || quoteExpired} onClick={() => { setSendTest(false); setConfirm(true); }}>Create FedEx sandbox shipment & print labels</Button>
+            <Button disabled={ratesOnly || !data.config.configured || !data.eligible || !recipientAllowed || busy || !selectedRate || quoteExpired} onClick={() => setConfirm(true)}>{live ? "Review live FedEx shipment" : "Create FedEx sandbox shipment & print labels"}</Button>
         </section>}
-        <Dialog open={confirm} onOpenChange={value => { if (!create.isPending) setConfirm(value); }}><DialogContent><DialogHeader><DialogTitle>{highCost ? "Hey, are you sure?" : "Create sandbox shipment?"}</DialogTitle></DialogHeader>
-            <DialogDescription>{highCost && <>Shipping costs {price(selectedRate!.amount, selectedRate!.currency)}, which is over $100. </>}This shipment combines {data.orders.map(order => order.order_number).join(", ")} for {shipment?.draft.recipient.name} at {shipment?.draft.recipient.address1}, {shipment?.draft.recipient.city}. It will send the saved address and calculated weights to FedEx sandbox using {selectedRate?.name} (estimated {selectedRate ? price(selectedRate.amount, selectedRate.currency) : "price unavailable"}) and queue one test label per box for the Brother QL-1110NWB.</DialogDescription>
-            {canSyncTest && <label className="flex items-start gap-2 rounded-md border p-3 text-sm">
-                <input className="mt-1" type="checkbox" checked={sendTest} disabled={create.isPending} onChange={event => setSendTest(event.target.checked)} />
-                <span>Sync test orders to inFlow after labels are saved. I confirm all listed orders are tests. This updates the connected inFlow account and may fulfill picked units.</span>
-            </label>}
-            <DialogFooter><Button variant="outline" disabled={create.isPending} onClick={() => setConfirm(false)}>Back</Button><Button disabled={create.isPending} onClick={() => create.mutate(highCost)}>{create.isPending ? "Creating…" : highCost ? "Yes, create shipment" : "Create test shipment"}</Button></DialogFooter>
+        <Dialog open={confirm} onOpenChange={value => { if (!create.isPending) setConfirm(value); }}><DialogContent><DialogHeader><DialogTitle>{highCost ? "Hey, are you sure?" : live ? "Create a live FedEx shipment?" : "Create sandbox shipment?"}</DialogTitle></DialogHeader>
+            <DialogDescription>{highCost && <>Shipping costs {price(selectedRate!.amount, selectedRate!.currency)}, which is over $100. </>}Orders {data.orders.map(order => order.order_number).join(", ")} for {shipment?.draft.recipient.name} at {shipment?.draft.recipient.address1}, {shipment?.draft.recipient.address2} {shipment?.draft.recipient.city}, {shipment?.draft.recipient.state} {shipment?.draft.recipient.postal_code}. {selectedRate?.name} (estimated {selectedRate ? price(selectedRate.amount, selectedRate.currency) : "price unavailable"}) · {activeBoxes.length} box(es). {live ? "This bills your FedEx account, queues one real label per box and leaves the order ready for carrier handoff." : "FedEx sandbox will queue one test label per box for the Brother QL-1110NWB."}</DialogDescription>
+            <DialogFooter><Button variant="outline" disabled={create.isPending} onClick={() => setConfirm(false)}>Back</Button><Button disabled={ratesOnly || create.isPending || !selectedRate || quoteExpired} onClick={() => create.mutate(highCost)}>{create.isPending ? "Creating…" : live ? "Buy FedEx labels" : highCost ? "Yes, create shipment" : "Create test shipment"}</Button></DialogFooter>
         </DialogContent></Dialog>
     </div>;
 }

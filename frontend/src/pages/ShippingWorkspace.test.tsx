@@ -211,47 +211,44 @@ it("shows the Ship tab preview for each sandbox box without a write button", asy
     expect(preview.queryByRole("button")).toBeNull();
 });
 
-it("requires confirmation before syncing an already shipped sandbox order and never reprints", async () => {
+it.each(["synced", "failed", "pending"] as const)("keeps a past %s sandbox result read-only for admins", async status => {
     auth.isAdmin = true;
     const saved = savedWorkspace("created");
     saved.eligible = false;
     saved.order_status = "delivered";
-    saved.can_sync_test_orders = true;
-    saved.shipment!.inflow_orders = [{ number: "TH-EXAMPLE", status: "preview", boxes: [
+    saved.shipment!.inflow_orders = [{ number: "TH-EXAMPLE", status, boxes: [
         { sequence: 1, name: "Box 1", container: "FEDEX-111", tracking: "111", quantity: 6 },
     ] }];
     vi.mocked(shippingApi.workspace).mockResolvedValue(saved);
-    vi.mocked(shippingApi.retryInflow).mockResolvedValue(saved.shipment!);
-    const user = openWorkspace();
-    await user.click(await screen.findByRole("button", { name: "Sync test orders to inFlow" }));
-    expect(screen.getByRole("dialog")).toHaveTextContent("TH-EXAMPLE · 6 units · 111");
+    openWorkspace();
+    const history = within(await screen.findByRole("region", { name: "inFlow shipping" }));
+    expect(history.getByText("111")).toBeInTheDocument();
+    expect(history.queryByText(/No orders were updated/)).toBeNull();
+    expect(history.queryByRole("button")).toBeNull();
+    if (status === "synced") expect(history.getByText(/Synced/)).toBeInTheDocument();
     expect(shippingApi.retryInflow).not.toHaveBeenCalled();
-    await user.click(screen.getByRole("button", { name: "Confirm test orders and sync" }));
-    expect(shippingApi.retryInflow).toHaveBeenCalledWith("order-1", 7, "saved-draft");
     expect(shippingApi.print).not.toHaveBeenCalled();
     expect(shippingApi.create).not.toHaveBeenCalled();
 });
 
-it("offers an unchecked per-shipment test sync choice when creating labels on dev", async () => {
+it("creates a sandbox label without a test sync option even for admins", async () => {
     auth.isAdmin = true;
     const saved = savedWorkspace();
-    saved.can_sync_test_orders = true;
     saved.shipment!.draft.rate_quote = { options: [{ service_type: "FEDEX_GROUND", name: "Ground", amount: "9.00", currency: "USD" }],
         quoted_at: "", expires_at: "2099-01-01T00:00:00Z", ship_date: "", environment: "sandbox" };
     vi.mocked(shippingApi.workspace).mockResolvedValue(saved);
     vi.mocked(shippingApi.create).mockResolvedValue(savedWorkspace("created").shipment!);
     const user = openWorkspace();
     await user.click(await screen.findByRole("button", { name: "Create FedEx sandbox shipment & print labels" }));
-    const choice = screen.getByRole("checkbox", { name: /Sync test orders to inFlow/ });
-    expect(choice).not.toBeChecked();
-    await user.click(choice);
+    expect(screen.queryByRole("checkbox", { name: /Sync test orders to inFlow/ })).toBeNull();
     await user.click(screen.getByRole("button", { name: "Create test shipment" }));
-    expect(shippingApi.create).toHaveBeenCalledWith("order-1", 7, false, "saved-draft");
+    expect(shippingApi.create).toHaveBeenCalledWith("order-1", 7, false);
 });
 
 it("retries only inFlow when FedEx has already created the labels", async () => {
     const saved = savedWorkspace("created");
-    saved.shipment!.environment = "production";
+    auth.isAdmin = true;
+    saved.shipment!.handoff_recorded = true;
     saved.shipment!.inflow_orders = [{ number: "TH-EXAMPLE", status: "failed", boxes: [], error: "Check picks" }];
     vi.mocked(shippingApi.workspace).mockResolvedValue(saved);
     vi.mocked(shippingApi.retryInflow).mockResolvedValue(saved.shipment!);
@@ -349,4 +346,25 @@ it("keeps the real label preparation error visible and allows downloading the or
     expect(shippingApi.download).toHaveBeenLastCalledWith("order-1", 0, true);
     expect(shippingApi.save).not.toHaveBeenCalled();
     expect(shippingApi.releasePacking).not.toHaveBeenCalled();
+});
+
+it.each([false, true])("requires server permission and confirmation for a live purchase (enabled=%s)", async enabled => {
+    const saved = savedWorkspace();
+    saved.config = { ...saved.config, environment: "production", purchases_enabled: enabled };
+    saved.shipment!.environment = "production";
+    saved.shipment!.draft.rate_quote = { options: [{ service_type: "FEDEX_GROUND", name: "Ground", amount: "101.00", currency: "USD" }],
+        quoted_at: "", expires_at: "2099-01-01T00:00:00Z", ship_date: "", environment: "production" };
+    vi.mocked(shippingApi.workspace).mockResolvedValue(saved);
+    vi.mocked(shippingApi.create).mockResolvedValue(savedWorkspace("created").shipment!);
+    const user = openWorkspace();
+    const button = await screen.findByRole("button", { name: "Review live FedEx shipment" });
+    await user.click(button);
+    expect(shippingApi.create).not.toHaveBeenCalled();
+    if (!enabled) {
+        expect(button).toBeDisabled();
+        return;
+    }
+    expect(screen.getByText("Hey, are you sure?")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Buy FedEx labels" }));
+    expect(shippingApi.create).toHaveBeenCalledWith("order-1", 7, true, "saved-draft");
 });

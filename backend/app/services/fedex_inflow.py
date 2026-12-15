@@ -27,10 +27,9 @@ def _require(condition):
         raise ReviewRequired(REVIEW)
 
 
-def prepare_sync(db, shipment, *, confirmed_test=False, label_date=None):
+def prepare_sync(db, shipment, *, handoff=False):
     """Store the routing and date with the labels before starting any external work."""
     ids = shipment.draft.get("order_ids") or [shipment.order_id]
-    writing = shipment.environment == "production" or confirmed_test
     orders = {o.id: o for o in db.query(Order).filter(Order.id.in_(ids)).all()}
     entries = {}
     for key in ids:
@@ -38,7 +37,7 @@ def prepare_sync(db, shipment, *, confirmed_test=False, label_date=None):
         entries[key] = {
             "sales_id": order.inflow_sales_order_id if order else None,
             "number": order.inflow_order_id if order else key,
-            "status": "pending" if writing else "preview",
+            "status": "pending" if handoff else "preview",
             "boxes": [],
         }
     seen = set()
@@ -63,8 +62,9 @@ def prepare_sync(db, shipment, *, confirmed_test=False, label_date=None):
     except (ReviewRequired, KeyError, TypeError, AttributeError):
         for entry in entries.values():
             entry.update(status="blocked", error="Review missing or ambiguous FedEx package assignments.")
-    state = {"date": (label_date or datetime.utcnow()).replace(microsecond=0).isoformat() + "Z", "orders": entries}
-    if writing:
+    state = {"date": datetime.utcnow().replace(microsecond=0).isoformat() + "Z", "orders": entries}
+    if handoff:
+        state["handoff"] = True
         # Freeze each leg's data before a webhook can replace the local picks. These
         # payloads stay server-side and are never regenerated on retry.
         state["plans"] = {}
@@ -195,13 +195,12 @@ def _send(inflow, sales_id, by_leg, ships):
     _require(confirmed and confirmed.get("salesOrderId") == sales_id and _confirmed(confirmed, packs, ships))
 
 
-def sync_created(db, shipment, actor, *, carrier_environment, confirmed_test=False):
+def sync_created(db, shipment, actor, *, carrier_environment):
     """Retry only unfinished sales orders. Never submit to FedEx or print here."""
     state = shipment.draft.get("inflow_sync")
-    expected = "sandbox" if confirmed_test else "production"
-    if (shipment.status != "created" or shipment.environment != expected
-            or carrier_environment != expected or not state or "plans" not in state):
-        raise ConflictError("Confirm this saved test shipment on TechHub dev before updating inFlow.")
+    if (shipment.status != "created" or shipment.environment != "sandbox"
+            or carrier_environment != "sandbox" or not state or not state.get("handoff") or "plans" not in state):
+        raise ConflictError("Only a recorded dev handoff can be retried.")
     groups = defaultdict(list)
     for owner, row in state["orders"].items():
         if row["status"] in {"pending", "failed"}:
@@ -236,9 +235,8 @@ def sync_created(db, shipment, actor, *, carrier_environment, confirmed_test=Fal
             row.update(status="failed" if error else "synced", error=error)
             if not error:
                 local = db.query(Order).filter_by(id=owner).populate_existing().with_for_update().one()
-                if not confirmed_test:
-                    local.carrier_name = "FedEx"
-                    local.tracking_number = row["boxes"][0]["tracking"]
+                local.carrier_name = "FedEx"
+                local.tracking_number = row["boxes"][0]["tracking"]
                 if local.parent_order_id or local.remainder_order_id or local.has_remainder:
                     snapshot = dict(local.inflow_data or {})
                     containers = {line["containerNumber"] for line in by_leg[owner]}
@@ -251,7 +249,7 @@ def sync_created(db, shipment, actor, *, carrier_environment, confirmed_test=Fal
                         snapshot[field] = existing + [line for line in lines if line[id_field] not in known]
                     local.inflow_data = snapshot
             AuditService(db).log_order_action(owner, "fedex_inflow_" + row["status"], actor,
-                audit_metadata={"shipment_id": shipment_id, "box_count": len(row["boxes"]), "environment": expected})
+                audit_metadata={"shipment_id": shipment_id, "box_count": len(row["boxes"]), "environment": shipment.environment})
         current.draft = {**current.draft, "inflow_sync": latest}
         db.commit()
     db.refresh(shipment)
