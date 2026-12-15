@@ -16,11 +16,15 @@ import requests
 
 import native_printer
 
-BASE = "https://dev-techhub.pythonanywhere.com/api/system/print-agent/labels"
+PRODUCTION = False
+MODE = "PRODUCTION" if PRODUCTION else "dev sandbox"
+SITE = "https://techhub.pythonanywhere.com" if PRODUCTION else "https://dev-techhub.pythonanywhere.com"
+BASE = SITE + "/api/system/print-agent/labels"
+PREFIX = "production-" if PRODUCTION else ""
 ROOT = Path(__file__).resolve().parent
-CONFIG = ROOT / "brother.json"
-KEY = ROOT / "device.dpapi"
-RECEIPT = ROOT / "print-receipt.json"
+CONFIG = ROOT / (PREFIX + "brother.json")
+KEY = ROOT / (PREFIX + "device.dpapi")
+RECEIPT = ROOT / (PREFIX + "print-receipt.json")
 
 
 class NotPaired(RuntimeError):
@@ -45,7 +49,7 @@ def device_key(*, rotate=False):
         except Exception as exc:
             raise RuntimeError("Use the Windows account that paired this printer. See READ-ME-FIRST.txt to move PCs.") from exc
     key = "ql1_" + secrets.token_hex(32)
-    save(KEY, win32crypt.CryptProtectData(key.encode("ascii"), "TechHub dev label printer", None, None, None, 1))
+    save(KEY, win32crypt.CryptProtectData(key.encode("ascii"), "TechHub label printer", None, None, None, 1))
     return key
 
 
@@ -80,7 +84,7 @@ def setup():
     print("Using", selected)
     native_printer.check_printer(selected)
     if CONFIG.exists() and json.loads(CONFIG.read_text()).get("printer") != selected and KEY.exists():
-        raise RuntimeError("Disconnect the old printer in dev Settings before using a fresh folder for another printer.")
+        raise RuntimeError("Disconnect the old printer in TechHub Settings before using a fresh folder for another printer.")
     save(CONFIG, json.dumps({"printer": selected}).encode())
     print("Ready. Run PRINT-TEST-LABEL.cmd to check the roll before pairing.")
 
@@ -88,9 +92,9 @@ def setup():
 def post(session, path, payload=None):
     response = session.post(f"{BASE}/{path}", json=payload or {}, timeout=(10, 60), allow_redirects=False)
     if response.status_code in (401, 403):
-        raise NotPaired("Pairing was declined. Generate a new pairing code in dev Settings.")
+        raise NotPaired("Pairing was declined. Generate a new pairing code in TechHub Settings.")
     if response.status_code == 404:
-        raise RuntimeError("Printer pairing is unavailable. Check that the dev deployment finished.")
+        raise RuntimeError("Printer pairing is unavailable. Check that the deployment finished.")
     if response.status_code == 409:
         raise RuntimeError("Print status needs review. Check Shipping and the Brother output before reprinting.")
     if response.status_code != 200 or not response.headers.get("Content-Type", "").startswith("application/json"):
@@ -99,7 +103,7 @@ def post(session, path, payload=None):
 
 
 def pair(session, printer):
-    print("In dev Settings > Overview > FedEx label printer, select Generate pairing code.")
+    print("In TechHub Settings > Overview > FedEx label printer, select Generate pairing code.")
     code = getpass.getpass("Enter the single-use code here (hidden) > ").strip().replace("-", "").upper()
     if not re.fullmatch(r"[A-F0-9]{20}", code):
         raise RuntimeError("Enter all five groups from the pairing code.")
@@ -108,8 +112,8 @@ def pair(session, printer):
     session.headers["Authorization"] = "Bearer " + device_key(rotate=True)
     result = post(session, "pair", {"code": code, "pc": socket.gethostname(), "printer": printer})
     if result.get("paired") is not True:
-        raise RuntimeError("Could not confirm pairing. Check dev Settings.")
-    print("Paired. Waiting for sandbox labels.")
+        raise RuntimeError("Could not confirm pairing. Check TechHub Settings.")
+    print("Paired. Waiting for FedEx labels.")
 
 
 def record(job_id, stage):
@@ -121,7 +125,7 @@ def finish_sent(session, job_id):
     if post(session, f"jobs/{job_id}/complete").get("success") is not True:
         raise RuntimeError("Check the label status in Shipping.")
     RECEIPT.unlink()
-    print("Sent to the Windows queue and confirmed with dev. Check the Brother output.")
+    print("Sent to the Windows queue and confirmed with TechHub. Check the Brother output.")
 
 
 def process(session, printer, job):
@@ -133,7 +137,7 @@ def process(session, printer, job):
     try:
         content = base64.b64decode(job["pdf"], validate=True)
         native_printer.print_pdf(
-            printer, content, "TechHub sandbox " + job_id,
+            printer, content, f"TechHub {MODE} " + job_id,
             lambda: record(job_id, "submitting"),
         )
     except Exception:
@@ -160,9 +164,9 @@ def resume(session):
 
 def run(printer):
     native_printer.check_printer(printer)
-    print("TechHub DEV - FedEx sandbox labels only")
+    print(f"TechHub {MODE} - FedEx labels only ({SITE})")
     print("PC", socket.gethostname(), " / Printer", printer)
-    print("This prints ALL waiting dev labels. Leave this window open. Ctrl+C stops it.")
+    print(f"This prints ALL waiting {MODE} labels. Leave this window open. Ctrl+C stops it.")
     with requests.Session() as session:
         first = KEY.exists()
         if first:
@@ -186,7 +190,7 @@ def run(printer):
                 time.sleep(15)
                 continue
             if first:
-                print("Connected to dev. Listening for sandbox labels.")
+                print("Connected to TechHub. Listening for FedEx labels.")
             first = False
             if result.get("failed_job_id"):
                 print("A saved label could not be prepared. Review Download 4 x 6 label PDF in Shipping.")
@@ -222,6 +226,6 @@ if __name__ == "__main__":
         print("Stopped.")
     except Exception as exc:
         # Never log credentials, server payloads, or PDFs.
-        message = str(exc) if isinstance(exc, RuntimeError) else type(exc).__name__ + ". Check Windows, dev and READ-ME-FIRST.txt."
+        message = str(exc) if isinstance(exc, RuntimeError) else type(exc).__name__ + ". Check Windows, TechHub and READ-ME-FIRST.txt."
         print("Stopped.", message, file=sys.stderr)
         sys.exit(1)

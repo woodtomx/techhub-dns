@@ -293,3 +293,38 @@ def test_pc_pairing_to_spooler_and_lost_completion_reply(server, tmp_path, monke
     with factory() as db:
         assert db.get(PrintJob, label).status == "completed"
         assert db.query(SystemAuditLog).filter_by(action="shipping_label_printed").count() == 1
+
+
+def test_production_pairing_download_and_queue_are_separate(server, monkeypatch):
+    from app.services import shipping_environment as deployment
+    client, factory = server
+    test_job = seed(factory)
+    prod_job = seed(factory, environment="production")
+    assert pair(client, issue(client)["code"]).status_code == 200
+    monkeypatch.setattr(deployment, "ROOT", deployment.PRODUCTION_ROOT.resolve())
+    assert client.get(ADMIN, base_url="https://" + deployment.LIVE_HOST, headers=BROWSER).status_code == 403
+    monkeypatch.setattr(deployment.settings, "fedex_environment", "production")
+    origin = "https://" + deployment.LIVE_HOST
+    browser = {**BROWSER, "Origin": origin}
+    pc = {"Authorization": "Bearer ql1_" + "9d" * 32}
+    assert client.get(ADMIN, base_url=ORIGIN, headers=BROWSER).status_code == 404
+    assert client.post(ADMIN + "/code", base_url=origin, headers=BROWSER, json={}).status_code == 403
+    assert client.post(DEVICE + "/claim-next", base_url=origin, headers=AGENT, json={}).status_code == 401
+    response = client.get(ADMIN + "/download", base_url=origin, headers=browser)
+    assert "production.zip" in response.headers["Content-Disposition"]
+    with ZipFile(io.BytesIO(response.data)) as archive:
+        assert set(archive.namelist()) == set(routes.PC_FILES)
+        source = archive.read("label_agent.py")
+        compile(source, "label_agent.py", "exec")
+        assert b"PRODUCTION = True" in source
+        assert origin.encode() in archive.read("READ-ME-FIRST.txt")
+    code = client.post(ADMIN + "/code", base_url=origin, headers=browser, json={}).json["code"]
+    assert client.post(DEVICE + "/pair", base_url=origin, headers=pc, json={
+        "code": code, "pc": "DESK", "printer": "Brother QL-1110NWB"}).status_code == 200
+    assert client.get(ADMIN, base_url=origin, headers=browser).json["pending"] == 1
+    assert client.post(DEVICE + "/claim-next", base_url=origin, headers=pc, json={}).json["job"]["id"] == prod_job
+    assert client.post(f"{DEVICE}/jobs/{test_job}/complete", base_url=origin, headers=pc, json={}).status_code == 409
+    assert client.post(f"{DEVICE}/jobs/{prod_job}/complete", base_url=origin, headers=pc, json={}).status_code == 200
+    monkeypatch.setattr(deployment, "ROOT", deployment.DEV_ROOT.resolve())
+    monkeypatch.setattr(deployment.settings, "fedex_environment", "sandbox")
+    assert post(client).json["job"]["id"] == test_job

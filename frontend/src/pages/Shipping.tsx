@@ -110,9 +110,9 @@ export default function Shipping() {
         <Tabs value={tab} onValueChange={value => setParams(current => { const next = new URLSearchParams(current); if (value === "history") next.set("tab", "history"); else next.delete("tab"); return next; }, { replace: true })}>
             <Dialog open={batch.length > 0} onOpenChange={open => { if (!open && !fedexHandoff.isPending) setBatch([]); }}>
                 <DialogContent>
-                    <DialogHeader><DialogTitle>Mark these test orders shipped?</DialogTitle></DialogHeader>
+                    <DialogHeader><DialogTitle>Mark this FedEx shipment shipped?</DialogTitle></DialogHeader>
                     <DialogDescription>
-                        Confirm every order below is a test. This marks them Delivered in TechHub and sends sandbox tracking to the connected inFlow account. It can fulfill picked units. Never send test boxes to FedEx.
+                        Check that every box is labeled and handed to the carrier. This marks all listed orders Delivered in TechHub and sends their boxes and tracking to inFlow.
                     </DialogDescription>
                     <p className="max-h-40 overflow-auto font-medium">{batch.map(row => row.order_number).join(" · ")}</p>
                     <DialogFooter>
@@ -159,7 +159,7 @@ export default function Shipping() {
                         {order.shipment_id && ["draft", "rejected"].includes(order.shipment_status ?? "") && <Button size="sm" variant="outline" aria-label={`Clear packing plan for ${order.order_number}`} onClick={() => setPlanToClear(order)}>Clear packing plan</Button>}
                         {!order.shipment_id ?
                             <Button size="sm" variant="outline" disabled={handoff.isPending} onClick={() => handoff.mutate(order.id)}>Mark Shipped</Button>
-                            : order.shipment_status === "created" && order.shipment_environment === "sandbox" && isAdmin &&
+                            : order.shipment_status === "created" && order.shipment_environment === "production" &&
                             <Button size="sm" variant="outline" disabled={fedexHandoff.isPending}
                                 onClick={() => setBatch(orders.filter(row => row.shipment_id === order.shipment_id))}>Mark Shipped</Button>}
                     </div>

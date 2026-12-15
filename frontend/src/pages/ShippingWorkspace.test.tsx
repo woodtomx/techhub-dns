@@ -247,8 +247,7 @@ it("creates a sandbox label without a test sync option even for admins", async (
 
 it("retries only inFlow when FedEx has already created the labels", async () => {
     const saved = savedWorkspace("created");
-    auth.isAdmin = true;
-    saved.shipment!.handoff_recorded = true;
+    saved.shipment!.environment = "production";
     saved.shipment!.inflow_orders = [{ number: "TH-EXAMPLE", status: "failed", boxes: [], error: "Check picks" }];
     vi.mocked(shippingApi.workspace).mockResolvedValue(saved);
     vi.mocked(shippingApi.retryInflow).mockResolvedValue(saved.shipment!);
@@ -348,7 +347,7 @@ it("keeps the real label preparation error visible and allows downloading the or
     expect(shippingApi.releasePacking).not.toHaveBeenCalled();
 });
 
-it.each([false, true])("requires server permission and confirmation for a live purchase (enabled=%s)", async enabled => {
+it.each([false, true])("requires server permission and confirmation for a live shipment (enabled=%s)", async enabled => {
     const saved = savedWorkspace();
     saved.config = { ...saved.config, environment: "production", purchases_enabled: enabled };
     saved.shipment!.environment = "production";
@@ -365,6 +364,7 @@ it.each([false, true])("requires server permission and confirmation for a live p
         return;
     }
     expect(screen.getByText("Hey, are you sure?")).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Buy FedEx labels" }));
+    expect(within(screen.getByRole("dialog")).getByText(/FedEx charges the account when it scans each package label/)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Create FedEx labels" }));
     expect(shippingApi.create).toHaveBeenCalledWith("order-1", 7, true, "saved-draft");
 });

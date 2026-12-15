@@ -289,11 +289,12 @@ describe("Settings", () => {
         expect(mockedSettingsApi.disconnectPrinter).toHaveBeenCalledWith(code.pairing_id);
     });
 
-    it("does not show dev pairing on production", async () => {
+    it("shows the production printer on production", async () => {
         vi.stubGlobal("location", new URL("https://techhub.pythonanywhere.com/settings"));
         renderWithProviders(<Settings />);
         await screen.findByRole("heading", { name: "Settings" });
-        expect(mockedSettingsApi.getLabelPrinter).not.toHaveBeenCalled();
+        expect(mockedSettingsApi.getLabelPrinter).toHaveBeenCalled();
+        expect(await screen.findByText("Production · Brother QL-1110NWB")).toBeInTheDocument();
     });
 
     it("does not request or display system credential diagnostics for non-admin users", async () => {

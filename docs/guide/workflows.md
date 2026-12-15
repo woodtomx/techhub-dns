@@ -302,7 +302,7 @@ Orders routed to Shipping appear in **Ready orders** after QA. Use the
 confirmation for all its orders. Each order receives tracking for its own boxes.
 Orders without a FedEx shipment retain their individual handoff action.
 
-**Dev uses FedEx sandbox.** Keep these labels off outgoing packages. Confirming **Mark Shipped** writes to the connected inFlow account and can fulfill picked units. Use only designated test orders for handoff.
+**Check the FedEx environment before creating labels.** FedEx charges the account when it scans the package label. Creating or printing a label alone does not incur a shipping charge. Dev uses sandbox labels that cannot be used for delivery.
 
 ## PDF Generation
 

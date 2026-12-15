@@ -1,6 +1,6 @@
 # FedEx shipping
 
-**Dev uses FedEx sandbox.** Keep these labels off outgoing packages. Confirming **Mark Shipped** writes to the connected inFlow account and can fulfill picked units. Use only designated test orders for handoff.
+**Check the FedEx environment before creating labels.** FedEx charges the account when it scans the package label. Creating or printing a label alone does not incur a shipping charge. See [FedEx’s guidance on unused labels](https://www.fedex.com/en-us/shipping/create-shipping-label.html). Dev uses sandbox labels that cannot be used for delivery.
 
 ## Staff workflow
 
@@ -9,8 +9,8 @@
 3. **Check weights.** TechHub adds the unit weights in each box. Empty boxes are omitted. Each package must weigh more than zero and at most 150 lb, with up to 40 packages per shipment. Ask an admin to [resolve missing weights](#product-names-skus-and-saved-weights).
 4. **Choose a recipient.** Compare the original order details with the saved FedEx contact. Check the street, suite, ZIP and phone. Only an admin can enter a one-off address. That address stays with the shipment.
 5. **Review the rate.** Select **Save packing & review totals**, then **Get FedEx prices**. TechHub displays the lowest eligible US account rate for the full shipment. Estimates over $100 require an extra confirmation. A quote expires after 15 minutes or a ship-date change. Refresh the quote after changing packing or recipient details.
-6. **Create labels.** Choose **Create FedEx sandbox shipment & print labels**. Confirm the recipient and total before creating the labels. Each box gets a tracking number and a 4 × 6 print job. Check the physical output against each box.
-7. **Record handoff.** In **Ready orders**, an admin selects **Mark Shipped** on any member of the FedEx shipment. Review every listed order and select **Confirm handoff** once. Verify the [inFlow result](#inflow-ship-tab).
+6. **Create labels.** Choose **Review live FedEx shipment** and check the address and total before **Create FedEx labels**. If label creation is disabled, ask the server owner to verify approval. Each box gets a tracking number and a 4 × 6 print job. Check the physical output against each box.
+7. **Record handoff.** At carrier handoff, choose **Ready orders → Mark Shipped** on any member of the production shipment. Review every listed order and select **Confirm handoff** once. Verify the [inFlow result](#inflow-ship-tab).
 
 Rates use product weights only. FedEx can adjust charges for dimensional weight. The app assumes an existing scheduled pickup and does not book a pickup.
 
@@ -33,7 +33,7 @@ Creating or reprinting a label leaves inFlow unchanged. Confirming handoff recor
 | Box 1 | Items from A and B | A and B |
 | Box 2 | Another item from A | A only |
 
-**Synced** means TechHub verified the update in inFlow. If an update is unconfirmed, check the picked quantities, existing shipments and any active picking session. Close the session only when picking is complete. Use **Retry inFlow only** in the saved shipment. It checks unfinished orders without buying or printing another label.
+**Synced** means TechHub verified the update in inFlow. If an update is unconfirmed, check the picked quantities, existing shipments and any active picking session. Close the session only when picking is complete. Use **Retry inFlow only** in the saved shipment. It checks unfinished orders without creating or printing another label.
 
 For a partial order, verify the specific leg and its unshipped picks. Leave the remaining units on the original order. Stop if the serials or quantities disagree.
 
@@ -47,7 +47,7 @@ Open **Shipping → Shipment history** and search by order number or master trac
 | Completed | Windows accepted the job. Verify the physical label and barcode. |
 | Missing or damaged label | Once the previous job has ended, choose **Reprint saved label**. It keeps the original tracking number. |
 | Label sizing error | Inspect **Download carrier original**. Never crop through a barcode. |
-| Uncertain FedEx result | Give the shipment reference to an admin for reconciliation before another purchase. |
+| Uncertain FedEx result | Give the shipment reference to an admin for reconciliation before creating another shipment. |
 
 **Download 4 × 6 label PDF** provides the prepared label for manual printing. Check for duplicate copies before applying labels.
 

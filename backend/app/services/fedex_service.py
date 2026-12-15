@@ -1,4 +1,4 @@
-"""FedEx sandbox Ship API. Shipment POSTs are deliberately never retried."""
+"""FedEx Ship API. Shipment POSTs are deliberately never retried."""
 
 import base64
 import json
@@ -10,6 +10,7 @@ import httpx
 from pydantic import ValidationError as SchemaError
 
 from app.config import settings
+from app.services.shipping_environment import fedex_environment, shipping_site_matches
 from app.schemas.shipment import ShipmentRecipient
 from app.utils.exceptions import ExternalServiceError, ValidationError
 
@@ -50,26 +51,41 @@ class FedExService:
     base_url = "https://apis-sandbox.fedex.com"
     environment = "sandbox"
 
+    def __init__(self):
+        self.environment = fedex_environment()
+        self.live = self.environment == "production"
+        if self.live:
+            self.base_url = "https://apis.fedex.com"
+        self.client_id = settings.fedex_client_id
+        self.client_secret = settings.fedex_client_secret
+        self.account_number = settings.fedex_account_number
+        self.enabled = settings.fedex_enabled
+
     def config_status(self) -> dict:
-        missing = [name for name in ("fedex_client_id", "fedex_client_secret", "fedex_account_number", "fedex_shipper_json")
+        names = ["fedex_client_id", "fedex_client_secret", "fedex_account_number"]
+        missing = [name for name in names + ["fedex_shipper_json"]
                    if not str(getattr(settings, name, None) or "").strip()]
-        if not settings.fedex_enabled:
+        if not shipping_site_matches() or self.environment != fedex_environment():
+            missing.append("fedex_environment")
+        if not self.enabled and not self.live:
             missing.append("fedex_enabled")
         if not missing:
             try:
                 self.shipper()
             except ValidationError:
                 missing.append("valid fedex_shipper_json")
-        return {"configured": not missing, "missing": missing, "environment": self.environment}
+        return {"configured": not missing, "missing": missing, "environment": self.environment,
+                "purchases_enabled": self.enabled and not missing}
 
     def setup_status(self) -> dict:
-        """Report loaded configuration only; never expose values or contact FedEx."""
+        """Report presence without returning credentials or making a network request."""
         config = self.config_status()
-        checks = [{"setting": "FEDEX_ENABLED", "label": "Shipping enabled",
-                   "status": "enabled" if settings.fedex_enabled else "disabled"}]
-        for name, label in (("fedex_client_id", "Sandbox API key"),
-                            ("fedex_client_secret", "Sandbox API secret"),
-                            ("fedex_account_number", "FedEx test account")):
+        checks = [{"setting": "FEDEX_ENABLED", "label": "Label creation enabled",
+                   "status": "enabled" if self.enabled else "disabled"}]
+        mode = "Production" if self.live else "Sandbox"
+        for field, label in (("client_id", mode + " API key"), ("client_secret", mode + " API secret"),
+                             ("account_number", "FedEx production account" if self.live else "FedEx test account")):
+            name = "fedex_" + field
             checks.append({"setting": name.upper(), "label": label,
                            "status": "set" if str(getattr(settings, name, None) or "").strip() else "missing"})
         sender_status = "missing"
@@ -89,13 +105,13 @@ class FedExService:
             raise ValidationError("Configure a valid US FedEx shipper address and phone in FEDEX_SHIPPER_JSON") from exc
 
     def build_request(self, draft: dict, boxes: list[dict], order_number: str) -> dict:
-        if not self.config_status()["configured"]:
-            raise ValidationError("FedEx sandbox credentials, account, and shipper must be configured first")
+        if not self.config_status()["purchases_enabled"]:
+            raise ValidationError("FedEx label creation is disabled or setup is incomplete")
         return {
             "labelResponseOptions": "LABEL",
             "processingOptionType": "SYNCHRONOUS_ONLY",
             "oneLabelAtATime": False,
-            "accountNumber": {"value": settings.fedex_account_number},
+            "accountNumber": {"value": self.account_number},
             "requestedShipment": {
                 "shipper": fedex_party(self.shipper()),
                 "recipients": [fedex_party(draft["recipient"])],
@@ -105,7 +121,7 @@ class FedExService:
                 "pickupType": "USE_SCHEDULED_PICKUP",
                 "shippingChargesPayment": {
                     "paymentType": "SENDER",
-                    "payor": {"responsibleParty": {"accountNumber": {"value": settings.fedex_account_number}}},
+                    "payor": {"responsibleParty": {"accountNumber": {"value": self.account_number}}},
                 },
                 "labelSpecification": {"imageType": "PDF", "labelStockType": "PAPER_4X6", "labelFormatType": "COMMON2D"},
                 "totalPackageCount": len(boxes),
@@ -122,22 +138,24 @@ class FedExService:
         }
 
     def _access_token(self) -> str:
+        if not shipping_site_matches() or self.environment != fedex_environment():
+            raise FedExRejected("Check FEDEX_ENVIRONMENT for this site.")
         try:
             with httpx.Client(timeout=20) as client:
                 token_response = client.post(self.base_url + "/oauth/token", data={
-                    "grant_type": "client_credentials", "client_id": settings.fedex_client_id,
-                    "client_secret": settings.fedex_client_secret,
+                    "grant_type": "client_credentials", "client_id": self.client_id,
+                    "client_secret": self.client_secret,
                 })
                 token_response.raise_for_status()
                 return token_response.json()["access_token"]
         except (httpx.HTTPError, ValueError, KeyError) as exc:
-            raise FedExRejected("FedEx sandbox authentication failed; check the configured credentials") from exc
+            raise FedExRejected("FedEx authentication failed; check the configured credentials") from exc
 
     def rates(self, draft: dict, boxes: list[dict]) -> list[dict]:
         if not self.config_status()["configured"]:
-            raise ValidationError("Configure FedEx sandbox Ship and Rates API access before requesting prices")
+            raise ValidationError("Configure FedEx Ship and Rates API access before requesting prices")
         payload = {
-            "accountNumber": {"value": settings.fedex_account_number},
+            "accountNumber": {"value": self.account_number},
             "requestedShipment": {
                 "shipper": {"address": fedex_party(self.shipper())["address"]},
                 "recipient": {"address": fedex_party(draft["recipient"])["address"]},
@@ -155,7 +173,7 @@ class FedExService:
                 response.raise_for_status()
                 return self.extract_rates(response.json(), draft["recipient"].get("residential", False))
         except (httpx.HTTPError, ValueError, TypeError, FedExRejected) as exc:
-            raise ExternalServiceError("FedEx", "sandbox rate quote", "Prices could not be retrieved. Check Rates API access and the saved address, then retry.") from exc
+            raise ExternalServiceError("FedEx", "rate quote", "Prices could not be retrieved. Check Rates API access and the saved address, then retry.") from exc
 
     @staticmethod
     def extract_rates(result: dict, residential: bool) -> list[dict]:
@@ -187,6 +205,11 @@ class FedExService:
         return sorted(options.values(), key=lambda option: (Decimal(option["amount"]), option["service_type"]))
 
     def create_shipment(self, payload: dict, transaction_id: str) -> dict:
+        if not shipping_site_matches() or self.environment != fedex_environment():
+            raise FedExRejected("Check FEDEX_ENVIRONMENT for this site.")
+        if self.live and (not self.config_status()["purchases_enabled"]
+                          or payload.get("accountNumber", {}).get("value") != self.account_number):
+            raise FedExRejected("Live FedEx label creation is disabled or the account changed.")
         # An OAuth failure is safe to retry; no shipment request has been made yet.
         token = self._access_token()
 

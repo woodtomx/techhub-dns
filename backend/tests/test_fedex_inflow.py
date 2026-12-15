@@ -34,15 +34,15 @@ def remote(monkeypatch):
     return orders, writes
 
 
-def create(db, draft, environment="sandbox", reply=None, *, handoff=True):
-    svc = service(db, is_admin=True)
+def create(db, draft, environment="production", reply=None, *, handoff=True):
+    svc = service(db)
     svc.carrier.environment = environment
     svc.carrier.create_shipment.return_value = reply or carrier_reply(len(draft.boxes))
     db.commit()
     saved = svc.save_draft("order-1", draft, "staff")
     svc.quote_rates("order-1", saved.revision, "staff")
     saved = svc.create("order-1", saved.revision, "staff", confirmed_production_shipment_id=saved.id if environment == "production" else None)
-    if handoff:
+    if environment == "production" and handoff:
         saved = svc.handoff("order-1", saved.id, saved.revision, saved.draft.get("order_ids") or ["order-1"], "staff")
     return svc, saved
 
@@ -53,7 +53,7 @@ def rows(svc, shipment):
 
 def test_sandbox_defaults_to_preview_and_rejects_mismatched_environment(db):
     with patch.object(InflowService, "get_order_by_id_sync") as read, patch.object(InflowService, "put_shipping_lines_sync") as write:
-        svc, saved = create(db, plan(), environment="sandbox", handoff=False)
+        svc, saved = create(db, plan(), environment="sandbox")
         preview = rows(svc, saved)[0]
         assert preview["status"] == "preview"
         assert preview["boxes"][0]["tracking"] == "tracking-0"
@@ -71,7 +71,7 @@ def test_sandbox_defaults_to_preview_and_rejects_mismatched_environment(db):
 def test_old_sandbox_updates_are_read_only_even_for_admins(db, remote, status):
     orders, writes = remote
     orders["sales"] = live(db.get(Order, "order-1"), "sales")
-    svc, saved = create(db, plan(), environment="sandbox", handoff=False)
+    svc, saved = create(db, plan(), environment="sandbox")
     svc.is_admin = True
     row = {**rows(svc, saved)[0], "sales_id": "sales", "status": status}
     saved.draft = {**saved.draft, "inflow_sync": {"orders": {"order-1": row}, "plans": {"sales": {}}}}
@@ -81,7 +81,7 @@ def test_old_sandbox_updates_are_read_only_even_for_admins(db, remote, status):
         assert view["shipment"]["inflow_orders"][0]["status"] == status
         assert "inflow_sync" not in view["shipment"]["draft"]
         assert "can_sync_test_orders" not in view
-        with pytest.raises(ConflictError, match="dev handoff"):
+        with pytest.raises(ConflictError, match="production"):
             svc.retry_inflow("order-1", saved.revision, "admin")
         read.assert_not_called()
     assert not writes and db.query(PrintJob).count() == 1
@@ -250,24 +250,3 @@ def test_batch_requires_review_of_every_order(db, remote):
     assert a.status == b.status == "shipping" and not writes
     svc.handoff(b.id, saved.id, saved.revision, [a.id, b.id], "staff")
     assert a.status == b.status == "delivered" and len(writes) == 2
-
-
-def test_dev_handoff_requires_admin_origin_and_dev_site(monkeypatch):
-    from app.api.routes import shipments
-    from flask import Flask
-    app = Flask(__name__)
-    app.register_blueprint(shipments.bp)
-    monkeypatch.setattr(shipments, "DEV_CHECKOUT", True)
-    monkeypatch.setattr(shipments, "is_dev_auth_bypass_enabled", lambda: False)
-    dev = shipments.DEV_ORIGIN
-    live = "https://techhub.pythonanywhere.com"
-    for path in ("handoff", "inflow-sync"):
-        for admin, site, origin in [(False, dev, dev), (True, live, dev), (True, dev, live), (True, dev, dev)]:
-            monkeypatch.setattr(shipments, "is_current_user_admin", lambda: admin)
-            with app.test_request_context("/api/shipping/orders/x/" + path, base_url=site,
-                                          method="POST", headers={"Origin": origin}, json={}):
-                result = shipments.protect_demo_handoff()
-                if admin and site == origin == dev:
-                    assert result is None
-                else:
-                    assert result[1] == 403

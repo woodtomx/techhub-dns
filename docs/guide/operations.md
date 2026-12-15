@@ -310,7 +310,16 @@ The Always-on scheduler checks for due lookups every 30 seconds. It fetches the 
 
 Search the PythonAnywhere web log for `InFlow webhook lookup queued` and the Always-on log for `InFlow order lookup deferred`, `InFlow order retry completed`, or `InFlow order retry stopped`. The logs include the InFlow identifier, attempt, and outcome. Check the order's first `picked` history entry for its import time. Compare the order's latest InFlow status and pick lines if retries end without an import.
 
-Apply the `0027_inflow_order_retries` migration before reloading the web application. Restart the target Always-on scheduler after deploying so it loads the retry job. In dev, use an isolated database and a simulated lookup timeout to verify recovery after the scheduler restarts. Confirm a duplicate webhook and the backup poll can run without creating a second order row.
+The release joins production `0024_prod_inflow_order_retries` and dev
+`0028_active_shipping_catalog` at `0029_merge_fedex_production`. Both paths
+retain the same retry table, due-time index and pending rows. Back up each
+database, verify the current revision and compare the pending queue before
+and after upgrade. Keep the table when rolling back application code.
+
+Check that the Always-on scheduler runs **Retry pending InFlow order lookups**
+every 30 seconds. Restart if the scheduler code changed. Verify a timeout,
+restart and duplicate webhook in isolation. This lookup queue is separate
+from **Retry inFlow only** for a saved FedEx handoff.
 
 ## Admin Dashboard
 

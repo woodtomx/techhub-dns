@@ -1,8 +1,8 @@
-TECHHUB   /   BROTHER QL-1110NWB   /   DEV SANDBOX
+TECHHUB   /   BROTHER QL-1110NWB
 
-Keep the original picklist agent running. Close any earlier DEV label agent.
+Keep the original picklist agent running. Close any earlier label agent.
 This agent never needs the production .env, the picklist key or a PDF viewer.
-It prints sandbox samples. Use them only to test the workflow.
+Verify the site in step 4. Production labels are real. Discard dev samples.
 
 1. On the print PC, extract this ZIP to a new local folder. Keep the folder.
    In Windows Printers & scanners, open the Brother's printing preferences.
@@ -15,13 +15,13 @@ It prints sandbox samples. Use them only to test the workflow.
    and the one-inch line. This works offline after setup and needs no code.
 4. Open https://dev-techhub.pythonanywhere.com/settings as a TechHub admin.
    Under Overview, find FedEx label printer. Review the number waiting.
-   Every pending sandbox label will print, including earlier tests. Check
+   Every pending label for this site will print on startup. Check
    for any labels you already printed manually before starting.
 5. Click Generate pairing code. On the print PC open START-LABEL-AGENT.cmd,
    then enter the code when prompted. Input is hidden. It can
    be typed with or without dashes. Each code works once for ten minutes.
    Leave the window open. Check for Agent online and your PC name in Settings.
-6. Open the existing shipment in dev Shipping. Its pending labels should
+6. Open the existing shipment in Shipping. Its pending labels should
    print automatically. The agent checks every 15 seconds. Refresh the
    shipment to see the status. Completed means Windows accepted the job.
    Check the physical output, stock and barcode before relying on the printer.
@@ -43,7 +43,7 @@ If the PC loses contact after a print, restart the agent once. A saved
 sent receipt retries only the acknowledgement. If the print outcome is
 uncertain or the claim expired, stop and check the physical output,
 Windows and Shipping. The queue fails expired label claims instead of
-printing them again. Once reconciled, move print-receipt.json out of the
+printing them again. Once reconciled, move the file ending in print-receipt.json out of the
 folder and restart the agent. Request a saved-label reprint only if needed.
 A pending job that nobody has claimed will print when the agent starts.
 
@@ -51,5 +51,5 @@ If the code expired, generate a fresh code and start the agent again.
 To move PCs, check for pending work first. Close the old window, use
 Disconnect PC in Settings, and pair a fresh folder. Disconnecting prevents
 future requests but cannot recall a label already delivered to Windows.
-Only share the original clean ZIP. Keep device.dpapi and other runtime files
+Only share the original clean ZIP. Keep all .dpapi files and other runtime files
 on this PC. Never send keys, codes, .env files, or customer labels in chat.

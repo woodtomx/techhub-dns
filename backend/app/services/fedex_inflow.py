@@ -198,9 +198,9 @@ def _send(inflow, sales_id, by_leg, ships):
 def sync_created(db, shipment, actor, *, carrier_environment):
     """Retry only unfinished sales orders. Never submit to FedEx or print here."""
     state = shipment.draft.get("inflow_sync")
-    if (shipment.status != "created" or shipment.environment != "sandbox"
-            or carrier_environment != "sandbox" or not state or not state.get("handoff") or "plans" not in state):
-        raise ConflictError("Only a recorded dev handoff can be retried.")
+    if (shipment.status != "created" or shipment.environment != "production"
+            or carrier_environment != "production" or not state or not state.get("handoff") or "plans" not in state):
+        raise ConflictError("Only saved production FedEx labels can update inFlow.")
     groups = defaultdict(list)
     for owner, row in state["orders"].items():
         if row["status"] in {"pending", "failed"}:

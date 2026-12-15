@@ -1,4 +1,4 @@
-"""One admin-paired Windows workstation for the FedEx sandbox label queue."""
+"""One admin-paired Windows workstation for the FedEx label queue."""
 
 from __future__ import annotations
 
@@ -50,19 +50,23 @@ def _date(timestamp):
 
 
 class LabelPrinterService:
-    def __init__(self, db):
+    def __init__(self, db, *, environment="sandbox"):
+        if environment not in {"production", "sandbox"}:
+            raise ValueError("Unknown FedEx environment")
+        self.environment = environment
+        self.setting = "prod_fedex_label_printer_v1" if environment == "production" else SETTING
         self.db = db
         self.jobs = PrintJobService(db)
         self.audit = AuditService(db)
 
     def _read(self, *, lock=True):
-        query = self.db.query(SystemSetting).filter_by(key=SETTING)
+        query = self.db.query(SystemSetting).filter_by(key=self.setting)
         row = (query.with_for_update() if lock else query).first()
         return row, json.loads(row.value) if row and row.value else {}
 
     def _write(self, row, data, actor=None):
         if row is None:
-            row = SystemSetting(key=SETTING, description="Dev FedEx label printer pairing")
+            row = SystemSetting(key=self.setting, description="FedEx label printer pairing")
             self.db.add(row)
         row.value = json.dumps(data)
         if actor:
@@ -77,7 +81,7 @@ class LabelPrinterService:
         now = time.time()
         paired = bool(data.get("key_hash"))
         last_seen = data.get("last_seen")
-        waiting = self.jobs.sandbox_labels().filter(PrintJob.status == PrintJobStatus.PENDING)
+        waiting = self.jobs.shipping_labels(self.environment).filter(PrintJob.status == PrintJobStatus.PENDING)
         return {
             "paired": paired,
             "online": paired and bool(last_seen) and now - last_seen < 4 * POLL_SECONDS,
@@ -151,7 +155,7 @@ class LabelPrinterService:
         data["last_seen"] = int(time.time())
         active = data.get("active")
         if active:
-            job = self.jobs.sandbox_labels().filter(PrintJob.id == active).with_for_update().first()
+            job = self.jobs.shipping_labels(self.environment).filter(PrintJob.id == active).with_for_update().first()
             if (job and job.status == PrintJobStatus.CLAIMED and
                     job.claim_expires_at and job.claim_expires_at > datetime.utcnow()):
                 self._write(row, data)
@@ -161,7 +165,7 @@ class LabelPrinterService:
         job = self.jobs.claim_next_pending_job(
             claim_timeout_seconds=300,
             document_types=(PrintJobDocumentType.SHIPPING_LABEL,),
-            sandbox_labels_only=True,
+            label_environment=self.environment,
         )
         result = {"job": None}
         if job:
@@ -194,7 +198,7 @@ class LabelPrinterService:
             return  # Lost HTTP response after commit. Acknowledge without reprinting.
         if data.get("active") != job_id:
             raise ConflictError("This label is not assigned to this PC.")
-        job = self.jobs.sandbox_labels().filter(PrintJob.id == job_id).with_for_update().first()
+        job = self.jobs.shipping_labels(self.environment).filter(PrintJob.id == job_id).with_for_update().first()
         if (not job or job.status != PrintJobStatus.CLAIMED or not job.claim_expires_at
                 or job.claim_expires_at <= datetime.utcnow()):
             raise ConflictError("Label claim expired. Check the Brother before reprinting.")

@@ -250,7 +250,7 @@ it("does not offer plan clearing for created or uncertain shipments", async () =
 it("confirms all FedEx members once and posts one handoff without a sync step", async () => {
     auth.isAdmin = true;
     const members = [first, second].map(order => ({ ...order, shipment_id: "labelled", shipment_status: "created",
-        shipment_environment: "sandbox", shipment_revision: 3 }));
+        shipment_environment: "production", shipment_revision: 3 }));
     vi.mocked(shippingApi.queue).mockResolvedValue({ orders: members });
     vi.mocked(shippingApi.handoff).mockResolvedValue({ order_ids: ["order-1", "order-2"],
         inflow_orders: [{ status: "synced" }] } as Awaited<ReturnType<typeof shippingApi.handoff>>);

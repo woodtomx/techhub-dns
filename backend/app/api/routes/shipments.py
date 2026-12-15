@@ -8,7 +8,7 @@ from pydantic import ValidationError as SchemaError
 
 from app.api.auth_middleware import is_current_user_admin, is_dev_auth_bypass_enabled, require_admin, require_auth
 from app.database import get_db
-from app.api.routes.label_printer import DEV_CHECKOUT, DEV_HOST, DEV_ORIGIN
+from app.services.shipping_environment import LIVE_HOST, production_checkout, shipping_site_matches
 from app.schemas.shipment import PackingDraft, PackingRelease, ProductWeightUpdate, ShipmentCreate, ShipmentCreationRequest, ShipmentHandoff
 from app.services.shipment_service import ShipmentService
 from app.services.shipping_contacts import MAX_CSV_BYTES, import_fedex_contacts, saved_fedex_contacts
@@ -19,12 +19,14 @@ bp = Blueprint("shipments", __name__, url_prefix="/api/shipping")
 
 
 @bp.before_request
-def protect_demo_handoff():
-    if request.endpoint in {"shipments.handoff", "shipments.retry_inflow"}:
-        if (not DEV_CHECKOUT or is_dev_auth_bypass_enabled() or not is_current_user_admin()
-                or request.host.lower() not in {DEV_HOST, f"{DEV_HOST}:443"}
-                or not request.is_json or request.headers.get("Origin") != DEV_ORIGIN):
-            return jsonify(error="Test handoff requires an administrator signed in on TechHub dev."), 403
+def check_shipping_deployment():
+    live_host = request.host.lower() in {LIVE_HOST, f"{LIVE_HOST}:443"}
+    if not shipping_site_matches():
+        return jsonify(error="FEDEX_ENVIRONMENT does not match this site. Check the backend settings."), 403
+    if live_host != production_checkout() or (live_host and is_dev_auth_bypass_enabled()):
+        return jsonify(error="Shipping deployment mismatch. Check the web startup directory."), 403
+    if live_host and request.method != "GET" and request.headers.get("Origin") != f"https://{LIVE_HOST}":
+        return jsonify(error="Open Shipping directly on the production site."), 403
 
 
 def parse(schema):

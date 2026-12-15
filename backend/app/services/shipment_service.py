@@ -573,13 +573,13 @@ class ShipmentService:
         if shipment.status == "processing_response":
             return self.finalize(shipment, actor)
         if shipment.status not in {"draft", "rejected"}:
-            return shipment  # Browser retries never purchase a duplicate shipment.
+            return shipment  # Browser retries never create a duplicate shipment.
         boxes = self.reviewed_boxes(order, shipment, revision)
         rate = self.checked_rate(shipment)
         if shipment.draft["rate_quote"].get("environment") != self.carrier.environment:
             raise ConflictError("Get a new quote from the current FedEx environment.")
         if self.carrier.environment == "production" and confirmed_production_shipment_id != shipment.id:
-            raise ValidationError("Confirm this live FedEx shipment before purchasing labels.")
+            raise ValidationError("Confirm this live FedEx shipment before creating labels.")
         if Decimal(rate["amount"]) > Decimal("100") and not confirm_high_shipping_cost:
             raise ValidationError(f"Shipping costs ${rate['amount']}. Are you sure?", field="confirm_high_shipping_cost", details={"confirmation_required": True, "amount": rate["amount"], "currency": rate["currency"]})
         payload = self.carrier.build_request(shipment.draft, boxes, self.order(shipment.order_id).inflow_order_id)
@@ -647,8 +647,8 @@ class ShipmentService:
         shipment = self.db.query(Shipment).filter_by(id=shipment_id).populate_existing().with_for_update().first()
         if not shipment or shipment.status != "created" or shipment.revision != revision or not shipment.packages:
             raise ConflictError("Refresh Shipping and review the saved labels first.")
-        if shipment.environment != self.carrier.environment or shipment.environment != "sandbox" or not self.is_admin:
-            raise ConflictError("Test handoff requires an administrator on dev.")
+        if shipment.environment != self.carrier.environment or shipment.environment != "production":
+            raise ConflictError("Use the production site for FedEx handoff.")
         ids = shipment.draft.get("order_ids") or [shipment.order_id]
         if order_id not in ids or sorted(ids) != sorted(order_ids) or len(set(ids)) != len(ids):
             raise ConflictError("Review every order in this shipment before handoff.")
@@ -691,8 +691,6 @@ class ShipmentService:
         shipment = self.get(order_id)
         if not shipment or shipment.revision != revision:
             raise ConflictError("Shipment changed. Refresh before retrying inFlow.")
-        if not self.is_admin:
-            raise ConflictError("Test handoff requires an administrator on dev.")
         return sync_created(self.db, shipment, actor, carrier_environment=self.carrier.environment)
 
     def queue_label(self, shipment: Shipment, index: int, actor: str, *, automatic=False) -> PrintJob:

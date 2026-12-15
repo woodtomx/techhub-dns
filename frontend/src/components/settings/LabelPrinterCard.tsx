@@ -53,7 +53,7 @@ export function LabelPrinterCard() {
             <CardHeader className="flex flex-row items-start justify-between gap-3 space-y-0">
                 <div>
                     <CardTitle className="flex items-center gap-2 text-base"><Printer className="h-4 w-4" />FedEx label printer</CardTitle>
-                    <CardDescription>Dev sandbox · Brother QL-1110NWB</CardDescription>
+                    <CardDescription>{window.location.hostname === "techhub.pythonanywhere.com" ? "Production" : "Dev sandbox"} · Brother QL-1110NWB</CardDescription>
                 </div>
                 <Button size="sm" variant="outline" aria-label="Refresh label printer" disabled={busy || isFetching} onClick={() => void refetch()}>
                     <RefreshCw className="h-4 w-4" />
@@ -78,7 +78,7 @@ export function LabelPrinterCard() {
                             <p className="select-all break-all font-mono text-lg font-semibold">{code.code}</p>
                             <p>Single use · Expires at {new Date(code.expires_at).toLocaleTimeString()}</p>
                         </div> : data.expires_at && <p>A code is active. Generating another will cancel the previous code.</p>}
-                        <p className="text-muted-foreground">Starting the agent prints all waiting sandbox labels.</p>
+                        <p className="text-muted-foreground">Starting the agent prints all waiting labels for this site.</p>
                     </>}
                     <div className="flex flex-wrap gap-2">
                         {!data.paired && <Button disabled={busy} onClick={() => void changePairing(false)}>

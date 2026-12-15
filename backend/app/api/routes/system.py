@@ -1566,7 +1566,7 @@ def claim_next_print_job():
             return jsonify({"error": "Invalid print document types"}), 400
         job = service.claim_next_pending_job(
             claim_timeout_seconds=_get_print_agent_claim_timeout_seconds(),
-            document_types=tuple(document_types),
+            document_types=tuple(kind for kind in document_types if kind == "picklist"),
         )
         if not job:
             db.commit()
@@ -1596,12 +1596,7 @@ def get_print_job_file(job_id: str):
     try:
         job = PrintJobService(db).get_job(job_id)
         if getattr(job, "document_type", None) == "shipping_label":
-            from io import BytesIO
-            from app.services.shipment_service import ShipmentService
-
-            shipment_id, index = job.file_path.removeprefix("fedex://").split("/")
-            content = ShipmentService(db).label(shipment_id, int(index))
-            return send_file(BytesIO(content), mimetype="application/pdf", download_name=f"sandbox-box-{int(index) + 1}.pdf")
+            return jsonify(error="Use the paired label agent"), 403
         file_path = job.file_path or ""
         order = job.order
         download_name = f"{(order.inflow_order_id if order else None) or job.id}.pdf"
@@ -1621,7 +1616,10 @@ def complete_print_job(job_id: str):
 
     db = get_db_session()
     try:
-        job = PrintJobService(db).mark_completed(job_id)
+        service = PrintJobService(db)
+        if service.get_job(job_id).document_type == "shipping_label":
+            return jsonify(error="Use the paired label agent"), 403
+        job = service.mark_completed(job_id)
         db.commit()
         emit_orders_update("Picklist print job completed")
         return jsonify({"success": True, "job": PrintJobService.serialize_job(job)})
@@ -1646,7 +1644,10 @@ def fail_print_job(job_id: str):
 
     db = get_db_session()
     try:
-        job = PrintJobService(db).mark_failed(job_id, error_message=error_message)
+        service = PrintJobService(db)
+        if service.get_job(job_id).document_type == "shipping_label":
+            return jsonify(error="Use the paired label agent"), 403
+        job = service.mark_failed(job_id, error_message=error_message)
         db.commit()
         emit_orders_update("Picklist print job failed")
         return jsonify({"success": True, "job": PrintJobService.serialize_job(job)})
@@ -2731,13 +2732,23 @@ def deploy_webhook():
 def _get_fedex_status():
     """Admin-only system diagnostics; report presence, never credential values."""
     from app.services.fedex_service import FedExService
-    setup = FedExService().setup_status()
-    enabled = bool(settings.fedex_enabled)
+    carrier = FedExService()
+    setup = carrier.setup_status()
+    enabled = carrier.enabled
+    details = "Setup incomplete. Check the server configuration and reload the web app."
+    mismatch = "fedex_environment" in setup["missing"]
+    name = "FedEx Production" if carrier.live else "FedEx Sandbox"
+    if mismatch:
+        name = "FedEx"
+        details = "FEDEX_ENVIRONMENT does not match this site. Check the server settings and reload."
+        enabled = False
+    elif setup["configured"]:
+        details = ("Rates only. Live label creation is disabled." if not enabled else
+                   "Configuration loaded. Get a price in packing to verify Rates API access.")
     return {
-        "name": "FedEx Sandbox", "enabled": enabled, "configured": setup["configured"],
-        "status": "configured" if setup["configured"] else "warning" if enabled else "disabled",
-        "details": ("Configuration loaded. Authentication and Rates API access are verified by getting a price in packing."
-                    if setup["configured"] else "Setup incomplete. Update the dev server's backend/.env and reload the web app."),
+        "name": name, "enabled": enabled, "configured": setup["configured"],
+        "status": "configured" if setup["configured"] else "warning" if enabled or mismatch else "disabled",
+        "details": details,
         "environment": setup["environment"], "connection_verified": setup["connection_verified"],
         "checks": setup["checks"],
     }

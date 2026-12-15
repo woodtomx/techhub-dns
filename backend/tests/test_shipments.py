@@ -238,11 +238,12 @@ def test_legacy_agent_never_claims_labels_and_new_agent_can(db):
     svc.create("order-1", draft.revision, "staff")
     queue = PrintJobService(db)
     assert queue.claim_next_pending_job(claim_timeout_seconds=60) is None
-    label = queue.claim_next_pending_job(claim_timeout_seconds=60, document_types=("picklist", "shipping_label"))
+    assert queue.claim_next_pending_job(claim_timeout_seconds=60, document_types=("picklist", "shipping_label")) is None
+    label = queue.claim_next_pending_job(claim_timeout_seconds=60, document_types=("shipping_label",), label_environment="sandbox")
     assert label.document_type == "shipping_label"
     label.claim_expires_at = datetime.utcnow() - timedelta(seconds=1)
     db.commit()
-    queue.release_expired_claims(claim_timeout_seconds=60)
+    queue.release_expired_claims(claim_timeout_seconds=60, label_environment="sandbox")
     assert label.status == "failed"  # Avoid duplicate labels after a lost printer acknowledgement.
 
 

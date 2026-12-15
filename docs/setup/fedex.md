@@ -4,14 +4,18 @@
 
 ## Server setup
 
-The backend reads private settings from `backend/.env`. Use `backend/.env.example` for the sender JSON format. Never commit credentials, exported contacts or pairing keys.
+Dev and production run the same code. Each site reads its own private `backend/.env` or process environment. Use the same setting names on both. Never commit credentials, exported contacts or printer keys.
 
-| Sandbox setting | Purpose |
-| --- | --- |
-| `FEDEX_ENABLED` | Enables the sandbox integration on dev |
-| `FEDEX_CLIENT_ID`, `FEDEX_CLIENT_SECRET` | FedEx sandbox OAuth credentials |
-| `FEDEX_ACCOUNT_NUMBER` | Sandbox shipping account |
-| `FEDEX_SHIPPER_JSON` | US sender name, address and phone |
+| Setting | Dev | Production |
+| --- | --- | --- |
+| `FEDEX_ENVIRONMENT` | `sandbox` (default if omitted) | `production` |
+| `FEDEX_ENABLED` | `true` for sandbox shipping | `false` for rates only, `true` for live labels |
+| `FEDEX_CLIENT_ID` | Sandbox key | Live key |
+| `FEDEX_CLIENT_SECRET` | Sandbox secret | Live secret |
+| `FEDEX_ACCOUNT_NUMBER` | Test account | Shipping account |
+| `FEDEX_SHIPPER_JSON` | Sender address and phone | Same format, verify sender |
+
+See `backend/.env.example` for the sender format. Keep the existing dev settings. Set all production values together before reloading that site. The mode selects the FedEx endpoint. Site checks block mismatched settings before shipping or label printing. See [server setup](fedex-production-release.md) for initial deployment and printer pairing.
 
 The FedEx project needs Ship API and Rates and Transit Times API access. Reload the web app after changing server settings. In **Settings → Overview → System status**, check the FedEx card. **Configured** means the settings loaded. Requesting a price in packing verifies OAuth and rate access.
 

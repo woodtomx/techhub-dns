@@ -1,7 +1,7 @@
 @echo off
 setlocal
 cd /d "%~dp0"
-title TechHub DEV - Brother sandbox labels - keep open
+title TechHub - Brother FedEx labels - keep open
 if not exist ".venv\Scripts\python.exe" goto setup
 ".venv\Scripts\python.exe" -u label_agent.py run
 pause

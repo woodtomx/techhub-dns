@@ -176,7 +176,7 @@ function PackingEditor({ data, orderId, refresh }: { data: Workspace; orderId: s
             {data.orders.length > 1 && <p className="mb-2 font-medium">{data.orders.map(order => order.order_number).join(" · ")}</p>}
             {editable && locationOverride && <p role="status" className="mt-2 font-medium">Location override on. Verify the shared destination before saving.</p>}
             {!editable && shipment?.draft.location_override && <p>Admin location override used.</p>}
-            {live ? <><strong>FedEx production</strong> · {ratesOnly ? "Live label purchases disabled." : "Creating a shipment bills the FedEx account. Mark Shipped updates inFlow."}</>
+            {live ? <><strong>FedEx production</strong> · {ratesOnly ? "Live label creation is disabled." : "FedEx charges the account when it scans each package label. Mark Shipped updates inFlow."}</>
                 : <><strong>FedEx sandbox</strong> · Labels are invalid for shipping.</>}
             {!data.config.configured && <p className="mt-2">{isAdmin ? `Setup needed: ${data.config.missing.join(", ")}.` : "FedEx setup needs an administrator."}</p>}
         </div>
@@ -189,7 +189,7 @@ function PackingEditor({ data, orderId, refresh }: { data: Workspace; orderId: s
             {!!shipment.inflow_orders?.length && <section aria-label="inFlow shipping" className="space-y-2 text-sm">
                 <h3 className="font-semibold">inFlow Ship tab{preview ? " preview" : ""}</h3>
                 {preview && (live ? <p>Check every label, then use Mark Shipped in Ready orders to update inFlow.</p>
-                    : <p>No orders were updated. Admin handoff sends tracking to inFlow.</p>)}
+                    : <p>No orders were updated in inFlow.</p>)}
                 {shipment.inflow_orders.map(order => <div key={order.number} className="rounded-md border border-border p-3">
                     <strong>{order.number}</strong> · FedEx · {order.boxes.length} {order.boxes.length === 1 ? "box" : "boxes"}
                     {order.status !== "preview" && <span> · {{ synced: "Synced", pending: sandbox ? "Update unconfirmed" : "Pending", blocked: "Review needed", failed: "Update unconfirmed" }[order.status]}</span>}
@@ -197,11 +197,11 @@ function PackingEditor({ data, orderId, refresh }: { data: Workspace; orderId: s
                         <span>{box.name} · {box.quantity} {box.quantity === 1 ? "unit" : "units"}</span>
                         <span className="font-mono">{box.tracking}</span>
                     </div>)}
-                    {sandbox && !shipment.handoff_recorded && ["failed", "pending"].includes(order.status)
+                    {sandbox && ["failed", "pending"].includes(order.status)
                         ? <p className="text-muted-foreground">Historical result only. Check this order in inFlow.</p>
                         : order.error && <p role="alert" className="text-destructive">{order.error}</p>}
                 </div>)}
-                {isAdmin && sandbox && shipment.handoff_recorded && shipment.inflow_orders.some(o => ["pending", "failed"].includes(o.status)) &&
+                {shipment.environment === "production" && shipment.inflow_orders.some(o => ["pending", "failed"].includes(o.status)) &&
                     <Button variant="outline" disabled={busy} onClick={() => sync.mutate()}>{sync.isPending ? "Checking inFlow…" : "Retry inFlow only"}</Button>}
             </section>}
             {shipment.status === "creating" && <p className="text-sm">FedEx creation was started. The app will not submit it again. If it stays here after a server interruption, ask an admin to reconcile transaction {shipment.id} with FedEx.</p>}
@@ -287,8 +287,8 @@ function PackingEditor({ data, orderId, refresh }: { data: Workspace; orderId: s
             <Button disabled={ratesOnly || !data.config.configured || !data.eligible || !recipientAllowed || busy || !selectedRate || quoteExpired} onClick={() => setConfirm(true)}>{live ? "Review live FedEx shipment" : "Create FedEx sandbox shipment & print labels"}</Button>
         </section>}
         <Dialog open={confirm} onOpenChange={value => { if (!create.isPending) setConfirm(value); }}><DialogContent><DialogHeader><DialogTitle>{highCost ? "Hey, are you sure?" : live ? "Create a live FedEx shipment?" : "Create sandbox shipment?"}</DialogTitle></DialogHeader>
-            <DialogDescription>{highCost && <>Shipping costs {price(selectedRate!.amount, selectedRate!.currency)}, which is over $100. </>}Orders {data.orders.map(order => order.order_number).join(", ")} for {shipment?.draft.recipient.name} at {shipment?.draft.recipient.address1}, {shipment?.draft.recipient.address2} {shipment?.draft.recipient.city}, {shipment?.draft.recipient.state} {shipment?.draft.recipient.postal_code}. {selectedRate?.name} (estimated {selectedRate ? price(selectedRate.amount, selectedRate.currency) : "price unavailable"}) · {activeBoxes.length} {activeBoxes.length === 1 ? "box" : "boxes"}. {live ? "This bills your FedEx account, queues one real label per box and leaves the order ready for carrier handoff." : "FedEx sandbox will queue one test label per box for the Brother QL-1110NWB."}</DialogDescription>
-            <DialogFooter><Button variant="outline" disabled={create.isPending} onClick={() => setConfirm(false)}>Back</Button><Button disabled={ratesOnly || create.isPending || !selectedRate || quoteExpired} onClick={() => create.mutate(highCost)}>{create.isPending ? "Creating…" : live ? "Buy FedEx labels" : highCost ? "Yes, create shipment" : "Create test shipment"}</Button></DialogFooter>
+            <DialogDescription>{highCost && <>The shipping estimate is {price(selectedRate!.amount, selectedRate!.currency)}, which is over $100. </>}Orders {data.orders.map(order => order.order_number).join(", ")} for {shipment?.draft.recipient.name} at {shipment?.draft.recipient.address1}, {shipment?.draft.recipient.address2} {shipment?.draft.recipient.city}, {shipment?.draft.recipient.state} {shipment?.draft.recipient.postal_code}. {selectedRate?.name} (estimated {selectedRate ? price(selectedRate.amount, selectedRate.currency) : "price unavailable"}) · {activeBoxes.length} {activeBoxes.length === 1 ? "box" : "boxes"}. {live ? "This queues one label per box. FedEx charges the account when it scans each package label." : "FedEx sandbox will queue one test label per box for the Brother QL-1110NWB."}</DialogDescription>
+            <DialogFooter><Button variant="outline" disabled={create.isPending} onClick={() => setConfirm(false)}>Back</Button><Button disabled={ratesOnly || create.isPending || !selectedRate || quoteExpired} onClick={() => create.mutate(highCost)}>{create.isPending ? "Creating…" : live ? "Create FedEx labels" : highCost ? "Yes, create shipment" : "Create test shipment"}</Button></DialogFooter>
         </DialogContent></Dialog>
     </div>;
 }

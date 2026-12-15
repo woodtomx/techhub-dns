@@ -1,4 +1,4 @@
-"""Admin pairing and a separate label-only API for the dev Brother printer."""
+"""Admin pairing and a separate label-only API for the Brother printer."""
 from io import BytesIO
 from pathlib import Path
 from zipfile import ZIP_DEFLATED, ZipFile
@@ -9,6 +9,7 @@ from app.api.auth_middleware import get_current_user_email, is_dev_auth_bypass_e
 from app.database import get_db
 from app.services.label_printer_service import LabelPrinterService
 from app.services.print_job_service import emit_orders_update
+from app.services.shipping_environment import LIVE_HOST, fedex_environment, production_checkout, shipping_site_matches
 from app.utils.exceptions import ValidationError
 
 bp = Blueprint("label_printer", __name__, url_prefix="/api/system")
@@ -24,13 +25,16 @@ PC_FILES = (
 
 
 @bp.before_request
-def dev_only():
+def deployment_only():
     # PythonAnywhere can forward external HTTPS over HTTP (see routes/auth.py).
     # Check the exact host independently of the internal scheme. Admin writes
     # still require the public HTTPS Origin and the PC uses a fixed HTTPS URL.
-    if request.host.lower() not in {DEV_HOST, f"{DEV_HOST}:443"}:
-        return jsonify(error="Open printer settings at https://dev-techhub.pythonanywhere.com/settings."), 404
-    if not DEV_CHECKOUT:
+    if not shipping_site_matches():
+        return jsonify(error="Check FEDEX_ENVIRONMENT for this site."), 403
+    host = LIVE_HOST if production_checkout() else DEV_HOST
+    if request.host.lower() not in {host, f"{host}:443"}:
+        return jsonify(error=f"Open printer settings at https://{host}/settings."), 404
+    if not production_checkout() and not DEV_CHECKOUT:
         return jsonify(error="The dev web app is using an unexpected deployment folder. Check its startup command."), 404
     if is_dev_auth_bypass_enabled():
         return jsonify(error="Printer pairing requires normal TechHub sign-in. Local login bypass is enabled."), 404
@@ -44,11 +48,15 @@ def private_response(response):
     return response
 
 
+def _printer(db):
+    return LabelPrinterService(db, environment=fedex_environment())
+
+
 @bp.get("/label-printer")
 @require_admin
 def status():
     with get_db() as db:
-        return jsonify(LabelPrinterService(db).status())
+        return jsonify(_printer(db).status())
 
 
 @bp.get("/label-printer/download")
@@ -60,25 +68,32 @@ def download():
     with ZipFile(output, "w", ZIP_DEFLATED) as archive:
         for name in PC_FILES:
             content = (ROOT / "ops" / "label_printer" / name).read_bytes()
+            if production_checkout():
+                if name == "label_agent.py":
+                    if content.count(b"PRODUCTION = False") != 1:
+                        raise RuntimeError("Invalid Windows agent template")
+                    content = content.replace(b"PRODUCTION = False", b"PRODUCTION = True")
+                if name == "READ-ME-FIRST.txt":
+                    content = content.replace(b"https://dev-techhub.", b"https://techhub.")
             if name.endswith(".cmd"):
                 content = content.replace(b"\r\n", b"\n").replace(b"\n", b"\r\n")
             archive.writestr(name, content)
     output.seek(0)
     return send_file(output, mimetype="application/zip", as_attachment=True,
-                     download_name="techhub-brother-dev.zip")
+                     download_name="techhub-brother-production.zip" if production_checkout() else "techhub-brother-dev.zip")
 
 
 @bp.post("/label-printer/code", defaults={"issue_code": True})
 @bp.post("/label-printer/disconnect", defaults={"issue_code": False})
 @require_admin
 def manage(issue_code):
-    if request.headers.get("Origin") != DEV_ORIGIN:
-        return jsonify(error="Open Settings directly on TechHub dev"), 403
+    if request.headers.get("Origin") != (f"https://{LIVE_HOST}" if production_checkout() else DEV_ORIGIN):
+        return jsonify(error="Open Settings directly on the correct TechHub site"), 403
     payload = request.get_json(silent=True)
     if not isinstance(payload, dict):
         raise ValidationError("Expected a printer setup request")
     with get_db() as db:
-        service = LabelPrinterService(db)
+        service = _printer(db)
         if issue_code:
             result = service.issue(get_current_user_email())
         else:
@@ -96,7 +111,7 @@ def pair():
     if not isinstance(payload, dict):
         raise ValidationError("Expected a printer setup request")
     with get_db() as db:
-        LabelPrinterService(db).pair(request.headers.get("Authorization", ""), payload)
+        _printer(db).pair(request.headers.get("Authorization", ""), payload)
         db.commit()
         return jsonify(paired=True)
 
@@ -104,10 +119,10 @@ def pair():
 @bp.post("/print-agent/labels/claim-next")
 def claim():
     with get_db() as db:
-        result = LabelPrinterService(db).claim(request.headers.get("Authorization", ""))
+        result = _printer(db).claim(request.headers.get("Authorization", ""))
         db.commit()
     if result.get("failed_job_id"):
-        emit_orders_update("Sandbox label preparation failed")
+        emit_orders_update("FedEx label preparation failed")
     return jsonify(result)
 
 
@@ -115,9 +130,9 @@ def claim():
 @bp.post("/print-agent/labels/jobs/<uuid:job_id>/fail", defaults={"success": False})
 def finish(job_id, success):
     with get_db() as db:
-        LabelPrinterService(db).finish(
+        _printer(db).finish(
             request.headers.get("Authorization", ""), str(job_id), success=success
         )
         db.commit()
-    emit_orders_update("Sandbox label print status updated")
+    emit_orders_update("FedEx label print status updated")
     return jsonify(success=True)

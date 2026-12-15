@@ -62,7 +62,8 @@ class Settings(BaseSettings):
     allowed_user_emails: Optional[str] = None
     picklist_print_agent_token: Optional[str] = None
 
-    # Initial FedEx rollout is sandbox-only. Production cannot be selected by a browser.
+    # Identical keys on both sites. Existing dev installs default to the sandbox.
+    fedex_environment: str = "sandbox"
     fedex_enabled: bool = False
     fedex_client_id: Optional[str] = None
     fedex_client_secret: Optional[str] = None

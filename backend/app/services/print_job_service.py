@@ -129,10 +129,12 @@ class PrintJobService:
         )
 
     def release_expired_claims(
-        self, *, claim_timeout_seconds: int, sandbox_labels_only: bool = False
+        self, *, claim_timeout_seconds: int, label_environment: str | None = None
     ) -> int:
         now = datetime.utcnow()
-        query = self.sandbox_labels() if sandbox_labels_only else self.db.query(PrintJob)
+        query = self.shipping_labels(label_environment) if label_environment else self.db.query(PrintJob)
+        if not label_environment:
+            query = query.filter(PrintJob.document_type == PrintJobDocumentType.PICKLIST)
         expired_jobs = query.filter(
             PrintJob.status == PrintJobStatus.CLAIMED,
             PrintJob.claim_expires_at.isnot(None),
@@ -150,8 +152,8 @@ class PrintJobService:
             job.last_error = "Claim expired before completion"
         return len(expired_jobs)
 
-    def sandbox_labels(self):
-        """Only saved sandbox shipments that own this order and label path."""
+    def shipping_labels(self, environment):
+        """Only saved shipments in this environment that own this order and label path."""
         from sqlalchemy import literal
         from app.models.shipment import Shipment
 
@@ -159,7 +161,7 @@ class PrintJobService:
             Shipment, Shipment.order_id == PrintJob.order_id
         ).filter(
             PrintJob.document_type == PrintJobDocumentType.SHIPPING_LABEL,
-            Shipment.environment == "sandbox",
+            Shipment.environment == environment,
             Shipment.status == "created",
             PrintJob.file_path.like(literal("fedex://") + Shipment.id + "/%"),
         )
@@ -167,14 +169,16 @@ class PrintJobService:
     def claim_next_pending_job(
         self, *, claim_timeout_seconds: int,
         document_types: tuple[str, ...] = (PrintJobDocumentType.PICKLIST,),
-        sandbox_labels_only: bool = False,
+        label_environment: str | None = None,
     ) -> Optional[PrintJob]:
         self.release_expired_claims(
             claim_timeout_seconds=claim_timeout_seconds,
-            sandbox_labels_only=sandbox_labels_only,
+            label_environment=label_environment,
         )
-        query = self.sandbox_labels() if sandbox_labels_only else self.db.query(PrintJob)
+        query = self.shipping_labels(label_environment) if label_environment else self.db.query(PrintJob)
 
+        if not label_environment:
+            query = query.filter(PrintJob.document_type == PrintJobDocumentType.PICKLIST)
         job = (
             query
             .options(selectinload(PrintJob.order))

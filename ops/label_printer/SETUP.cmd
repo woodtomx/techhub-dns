@@ -1,7 +1,7 @@
 @echo off
 setlocal
 cd /d "%~dp0"
-title TechHub DEV - Brother label setup
+title TechHub - Brother label setup
 if exist ".venv\Scripts\python.exe" goto install
 py -3.12 -m venv .venv
 if not errorlevel 1 goto install

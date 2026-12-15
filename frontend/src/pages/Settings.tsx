@@ -55,7 +55,7 @@ export default function Settings() {
             </div>
 
             <div className="space-y-6">
-                {isAdmin && window.location.origin === "https://dev-techhub.pythonanywhere.com" && <LabelPrinterCard />}
+                {isAdmin && ["https://dev-techhub.pythonanywhere.com", "https://techhub.pythonanywhere.com"].includes(window.location.origin) && <LabelPrinterCard />}
                 <WebhookManagementCard />
                 <PrintQueueCard />
             </div>
