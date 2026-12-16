@@ -1,6 +1,6 @@
 # FedEx shipping
 
-**Check the FedEx environment before creating labels.** FedEx charges the account when it scans the package label. Creating or printing a label alone does not incur a shipping charge. See [FedEx’s guidance on unused labels](https://www.fedex.com/en-us/shipping/create-shipping-label.html). **Mark Shipped writes to the connected inFlow account in both environments.** Use only designated test orders with sandbox labels. These labels are invalid for delivery.
+FedEx charges the account when it scans the package label. Creating or printing a label alone does not incur a shipping charge. See [FedEx’s guidance on unused labels](https://www.fedex.com/en-us/shipping/create-shipping-label.html). **Confirm handoff** sends tracking to inFlow and can fulfill the selected orders.
 
 ## Staff workflow
 

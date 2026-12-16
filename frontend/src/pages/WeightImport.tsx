@@ -77,7 +77,9 @@ export default function WeightImport({ onSaved, onRefresh, refreshing, hasCatalo
         </div>
         {error && <p role="alert" className="text-destructive">{error}</p>}
         {preview && <div className="space-y-3 border-t border-border pt-3">
-            <p className="break-words"><strong>{preview.file.name}</strong> · {preview.data.ignored} rows skipped without an active inFlow SKU match · {preview.data.images} images skipped</p>
+            <p className="break-words"><strong>{preview.file.name}</strong>
+                {preview.data.ignored > 0 && ` · ${preview.data.ignored} rows skipped without an active inFlow SKU match`}
+                {preview.data.images > 0 && ` · ${preview.data.images} images skipped`}</p>
             <div className="flex flex-wrap gap-2">
                 {(Object.keys(filters) as Status[]).map(key =>
                     <Button key={key} size="sm" variant={filter === key ? "secondary" : "outline"}

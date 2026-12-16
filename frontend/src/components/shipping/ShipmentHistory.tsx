@@ -53,7 +53,6 @@ export function ShipmentHistory({ isAdmin = false }: { isAdmin?: boolean }) {
                     <div><dt className="text-muted-foreground">Quoted estimate</dt><dd>{shipment.estimated_cost && shipment.currency ? `${shipment.currency} ${Number(shipment.estimated_cost).toFixed(2)}` : "Not quoted"}</dd></div>
                     <div><dt className="text-muted-foreground">Master tracking</dt><dd className="break-all">{shipment.master_tracking_number || "Not created"}</dd></div>
                     <div><dt className="text-muted-foreground">Service</dt><dd>{shipment.service_type?.replace(/_/g, " ") || "—"}</dd></div>
-                    <div><dt className="text-muted-foreground">Environment</dt><dd>{shipment.environment || "Not submitted"}</dd></div>
                 </dl>
                 <div className="flex flex-wrap items-center gap-2">
                     {!removed && <Button asChild variant="outline"><Link to={`/shipping/orders/${shipment.order_id}?from=history`}>{["draft", "rejected"].includes(shipment.status) ? "Continue packing" : "Open shipment / labels"}</Link></Button>}

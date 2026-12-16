@@ -241,7 +241,8 @@ it("creates a sandbox label without a test sync option even for admins", async (
     vi.mocked(shippingApi.create).mockResolvedValue(savedWorkspace("created").shipment!);
     const user = openWorkspace();
     await user.click(await screen.findByRole("button", { name: "Review FedEx shipment" }));
-    expect(screen.queryByRole("checkbox", { name: /Sync test orders to inFlow/ })).toBeNull();
+    expect(screen.getByRole("dialog")).toHaveTextContent("One label per box");
+    expect(document.body).not.toHaveTextContent(/sandbox|\btest\b|invalid for shipping/i);
     await user.click(screen.getByRole("button", { name: "Create FedEx labels" }));
     expect(shippingApi.create).toHaveBeenCalledWith("order-1", 7, false, undefined, undefined);
 });
@@ -366,7 +367,7 @@ it.each([false, true])("requires server permission and confirmation for a live s
         expect(button).toBeDisabled();
         return;
     }
-    expect(screen.getByText("Hey, are you sure?")).toBeInTheDocument();
+    expect(screen.getByText("Confirm shipment over $100")).toBeInTheDocument();
     expect(within(screen.getByRole("dialog")).getByText(/FedEx charges the account when it scans each package label/)).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Create FedEx labels" }));
     expect(shippingApi.create).toHaveBeenCalledWith("order-1", 7, true, "saved-draft", undefined);
@@ -407,7 +408,7 @@ it("lets admins reset or confirm an overnight quote with its own price warning",
     expect(select()).toHaveDisplayValue(/Priority Overnight.*121.50/);
     await user.click(screen.getByRole("button", { name: "Review FedEx shipment" }));
     const dialog = screen.getByRole("dialog");
-    expect(dialog).toHaveTextContent("Hey, are you sure?");
+    expect(dialog).toHaveTextContent("Confirm shipment over $100");
     expect(dialog).toHaveTextContent("Priority Overnight (estimated $121.50)");
     expect(shippingApi.create).not.toHaveBeenCalled();
     await user.click(within(dialog).getByRole("button", { name: "Create FedEx labels" }));

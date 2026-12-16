@@ -46,9 +46,9 @@ Review the complete diff and deploy the release candidate to dev before opening 
 
 ## 4. TechHub admin and printer operator | Rates only
 
-- On **production** Settings → Overview, check FedEx Production. Verify key, secret and account show Set, sender is Valid and label creation is disabled. This confirms loaded settings only.
+- On **production** Settings → Overview, check FedEx. Verify key, secret and account show Set, sender is Valid and label creation is disabled. This confirms loaded settings only.
 - Refresh the active inFlow catalog under Product shipping weights. Review and apply missing weights from the product CSV. Import the approved FedEx contact export once in Manage address book if needed. Check existing values before importing. A code deployment does not move dev contacts or weights.
-- In production Settings → FedEx label printer, download the production Windows ZIP. Keep the picklist agent running. Stop the dev label window and extract the new ZIP into a separate folder on the print PC. Run `SETUP.cmd`, then `PRINT-TEST-LABEL.cmd`. Check 4 × 6 stock, edges and scale. Review queued jobs. Generate a production pairing code and run `START-LABEL-AGENT.cmd`. Verify PRODUCTION, the PC name, the Brother queue and Agent online. Restart using the same folder and Windows account. No shared picklist token or SumatraPDF is needed.
+- In production Settings → FedEx label printer, download the production Windows ZIP. Keep the picklist agent running. Stop the dev label window and extract the new ZIP into a separate folder on the print PC. Run `SETUP.cmd`, then `CHECK-ALIGNMENT.cmd`. Check 4 × 6 stock, edges and scale. Review queued jobs. Generate a production pairing code and run `START-LABEL-AGENT.cmd`. Verify the site URL, the PC name, the Brother queue and Agent online. Restart using the same folder and Windows account. No shared picklist token or SumatraPDF is needed.
 - Use an approved real shipment to check recipient, QA, box contents, weights and the cheapest eligible price. The **Create FedEx labels** button must be disabled. A rate confirms OAuth and Rates access only. Final billing can differ from weight-only estimates.
 
 ## 5. Owner | Enable and observe one real shipment

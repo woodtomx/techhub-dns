@@ -1,4 +1,4 @@
-"""Dev shipping labels only. Windows printing works independently of the picklist agent."""
+"""FedEx shipping labels only. Windows printing works independently of the picklist agent."""
 import base64
 from contextlib import contextmanager
 import getpass
@@ -17,7 +17,6 @@ import requests
 import native_printer
 
 PRODUCTION = False
-MODE = "PRODUCTION" if PRODUCTION else "dev sandbox"
 SITE = "https://techhub.pythonanywhere.com" if PRODUCTION else "https://dev-techhub.pythonanywhere.com"
 BASE = SITE + "/api/system/print-agent/labels"
 PREFIX = "production-" if PRODUCTION else ""
@@ -86,7 +85,7 @@ def setup():
     if CONFIG.exists() and json.loads(CONFIG.read_text()).get("printer") != selected and KEY.exists():
         raise RuntimeError("Disconnect the old printer in TechHub Settings before using a fresh folder for another printer.")
     save(CONFIG, json.dumps({"printer": selected}).encode())
-    print("Ready. Run PRINT-TEST-LABEL.cmd to check the roll before pairing.")
+    print("Ready. Run CHECK-ALIGNMENT.cmd to check the roll before pairing.")
 
 
 def post(session, path, payload=None):
@@ -98,7 +97,7 @@ def post(session, path, payload=None):
     if response.status_code == 409:
         raise RuntimeError("Print status needs review. Check Shipping and the Brother output before reprinting.")
     if response.status_code != 200 or not response.headers.get("Content-Type", "").startswith("application/json"):
-        raise RuntimeError(f"Dev returned an unexpected reply (HTTP {response.status_code}). Check the deployment and network.")
+        raise RuntimeError(f"TechHub returned an unexpected reply (HTTP {response.status_code}). Check the deployment and network.")
     return response.json()
 
 
@@ -137,7 +136,7 @@ def process(session, printer, job):
     try:
         content = base64.b64decode(job["pdf"], validate=True)
         native_printer.print_pdf(
-            printer, content, f"TechHub {MODE} " + job_id,
+            printer, content, "TechHub FedEx " + job_id,
             lambda: record(job_id, "submitting"),
         )
     except Exception:
@@ -164,9 +163,9 @@ def resume(session):
 
 def run(printer):
     native_printer.check_printer(printer)
-    print(f"TechHub {MODE} - FedEx labels only ({SITE})")
+    print(f"TechHub - FedEx labels ({SITE})")
     print("PC", socket.gethostname(), " / Printer", printer)
-    print(f"This prints ALL waiting {MODE} labels. Leave this window open. Ctrl+C stops it.")
+    print("This prints all waiting labels for this site. Leave this window open. Ctrl+C stops it.")
     with requests.Session() as session:
         first = KEY.exists()
         if first:
@@ -186,7 +185,7 @@ def run(printer):
                 first = False
                 continue
             except (requests.Timeout, requests.ConnectionError):
-                print("Dev is unreachable. Retrying in 15 seconds.")
+                print("TechHub is unreachable. Retrying in 15 seconds.")
                 time.sleep(15)
                 continue
             if first:
@@ -212,9 +211,9 @@ def main(mode):
         if not CONFIG.exists():
             raise RuntimeError("Run SETUP.cmd first.")
         printer = json.loads(CONFIG.read_text())["printer"]
-        if mode == "test":
-            native_printer.print_pdf(printer, native_printer.test_page(), "TechHub local test", lambda: None)
-            print("Test sent to", printer, "- check all four borders and the one-inch line.")
+        if mode in {"alignment", "test"}:
+            native_printer.print_pdf(printer, native_printer.test_page(), "TechHub label alignment", lambda: None)
+            print("Alignment page sent to", printer, "- check all four borders and the one-inch line.")
         elif mode == "run":
             run(printer)
 

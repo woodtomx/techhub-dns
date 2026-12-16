@@ -91,7 +91,7 @@ For an undeliverable order, use the run's recall action and enter the reason. Re
 
 ### Ship an Order
 
-**Check the FedEx environment before creating labels.** FedEx charges the account when it scans the package label. Creating or printing a label alone does not incur a shipping charge. **Mark Shipped updates the connected inFlow account on both sites.** On dev, use only orders intended for testing. Sandbox labels cannot be used for delivery.
+FedEx charges the account when it scans the package label. Creating or printing a label alone does not incur a shipping charge. **Confirm handoff** sends tracking to inFlow and can fulfill the selected orders.
 
 1. Open **Shipping → Ready orders** after QA. Select orders going to one recipient.
 2. Pack the units, choose a saved contact and review the lowest eligible rate. For urgent shipments, an admin can select **Override FedEx service** and choose another quoted rate.

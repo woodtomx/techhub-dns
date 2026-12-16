@@ -29,7 +29,7 @@ export default function ShippingContacts() {
         <Link to="/shipping" className="text-sm underline">← Shipping queue</Link>
         <h1 className="text-2xl font-semibold">FedEx address book</h1>
         {isAdmin && <section className="rounded-xl border border-border p-5 space-y-3">
-            <label className="block text-sm">FedEx address-book CSV<Input type="file" accept=".csv,text/csv" onChange={e => setFile(e.target.files?.[0] ?? null)} /></label>
+            <label className="block text-sm"><Input aria-label="FedEx address-book CSV" type="file" accept=".csv,text/csv" onChange={e => setFile(e.target.files?.[0] ?? null)} /></label>
             <Button disabled={!file || importing.isPending} onClick={() => importing.mutate()}>{importing.isPending ? "Importing…" : "Import FedEx CSV"}</Button>
         </section>}
         <Input aria-label="Search saved FedEx contacts" placeholder="Search saved contacts…" value={search} onChange={e => setSearch(e.target.value)} />

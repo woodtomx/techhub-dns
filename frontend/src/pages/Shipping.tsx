@@ -115,9 +115,7 @@ export default function Shipping() {
                 <DialogContent>
                     <DialogHeader><DialogTitle>Mark shipment as shipped?</DialogTitle></DialogHeader>
                     <DialogDescription>
-                        {batch[0]?.shipment_environment === "sandbox"
-                            ? "FedEx sandbox. This writes tracking to the connected inFlow account and can fulfill the orders below. Confirm only if every order is safe to fulfill."
-                            : "Confirm that FedEx received every box. TechHub will mark these orders Delivered and send tracking to inFlow."}
+                        Confirm that FedEx received every box. TechHub will mark these orders Delivered and send tracking to inFlow. This may fulfill the orders.
                     </DialogDescription>
                     <p className="max-h-40 overflow-auto font-medium">{batch.map(row => row.order_number).join(" · ")}</p>
                     <DialogFooter>
@@ -160,19 +158,19 @@ export default function Shipping() {
                     Allow different locations (admin only)
                 </label>}
                 {chooseFirst && <p className="text-sm text-muted-foreground">Select one order to match its location.</p>}
-                {allowMixed && <p role="status" className="text-sm font-medium">Location override on. Verify the shared address.</p>}
+                {allowMixed && <p role="status" className="text-sm font-medium">Verify the shared address.</p>}
                 {first && !allowMixed && available.some(order => !compatible(order)) &&
                     <p role="status" className="text-sm text-muted-foreground">{first.packing_location
-                        ? `Only orders matching ${first.order_number}’s delivery location can be added.`
+                        ? `Select orders going to the same location as ${first.order_number}.`
                         : "This order has no confirmed location. Pack it separately or ask an admin."}</p>}
                 {!orders.length && <p className="text-sm text-muted-foreground">No QA-ready orders are waiting for shipping.</p>}
                 {!!orders.length && !visible.length && <p className="text-sm text-muted-foreground">No order numbers match your search.</p>}
                 {visible.map(order => <div key={order.id} className="rounded-lg border border-border p-4 space-y-3">
                     <label className="flex items-start gap-3"><input className="mt-1" type="checkbox" aria-label={`Select ${order.order_number}`} checked={selectedIds.includes(order.id)} disabled={!selectable(order) || !compatible(order) || (selectedIds.length >= 50 && !selectedIds.includes(order.id))} onChange={e => setSelected(e.target.checked ? [...selectedIds, order.id] : selectedIds.filter(id => id !== order.id))} />
-                        <span><strong>{order.order_number}</strong><span className="ml-2 text-sm text-muted-foreground">{order.recipient_name || "Recipient not listed"}{order.city && !order.delivery_details ? ` · ${order.city}` : ""}</span>
+                        <span><strong>{order.order_number}</strong><span className="ml-2 text-sm text-muted-foreground">{[order.recipient_name, !order.delivery_details && order.city].filter(Boolean).join(" · ")}</span>
                             <span className="mt-1 block text-sm">{order.products.map(product => `${product.quantity} × ${product.name}`).join(" · ") || "No unshipped physical products"}</span>
                             {selectable(order) && !compatible(order) && <span className="mt-1 block text-xs text-muted-foreground">{order.packing_location ? "Different delivery location" : "Location unknown"}</span>}
-                            {order.shipment_id && <span className="mt-1 block text-xs text-muted-foreground">{["draft", "rejected"].includes(order.shipment_status ?? "") ? "Saved packing plan" : shippingStatusLabel(order.shipment_status ?? "")}</span>}</span></label>
+                            {order.shipment_status === "rejected" && <span className="mt-1 block text-xs text-muted-foreground">Needs correction</span>}</span></label>
                     {order.delivery_details && <OriginalOrderDeliveryDetails orders={[order]} compact />}
                     <div className="flex flex-wrap items-center gap-2">{!order.delivery_details && <Link className="text-sm underline" to={`/orders/${order.id}`}>Order details</Link>}
                         {order.shipment_id && <Button size="sm" variant="outline" onClick={() => navigate(`/shipping/orders/${order.shipment_order_id ?? order.id}`)}>{["draft", "rejected"].includes(order.shipment_status ?? "") ? "Continue packing" : `Open shipment · ${shippingStatusLabel(order.shipment_status ?? "")}`}</Button>}

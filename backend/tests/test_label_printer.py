@@ -157,6 +157,8 @@ def test_admin_download_only_includes_the_clean_windows_files(server):
     assert result.status_code == 200
     with ZipFile(io.BytesIO(result.data)) as archive:
         assert set(archive.namelist()) == set(routes.PC_FILES)
+        assert b"label_agent.py alignment" in archive.read("CHECK-ALIGNMENT.cmd")
+        assert b"CHECK-ALIGNMENT.cmd" in archive.read("READ-ME-FIRST.txt")
         assert not any(n.endswith((".env", ".dpapi", ".json", ".pdf")) for n in archive.namelist())
         assert b"\r\n" in archive.read("SETUP.cmd")
         assert b"AGENT_TOKEN" not in archive.read("label_agent.py")
@@ -314,6 +316,8 @@ def test_production_pairing_download_and_queue_are_separate(server, monkeypatch)
     assert "production.zip" in response.headers["Content-Disposition"]
     with ZipFile(io.BytesIO(response.data)) as archive:
         assert set(archive.namelist()) == set(routes.PC_FILES)
+        assert b"label_agent.py alignment" in archive.read("CHECK-ALIGNMENT.cmd")
+        assert b"CHECK-ALIGNMENT.cmd" in archive.read("READ-ME-FIRST.txt")
         source = archive.read("label_agent.py")
         compile(source, "label_agent.py", "exec")
         assert b"PRODUCTION = True" in source

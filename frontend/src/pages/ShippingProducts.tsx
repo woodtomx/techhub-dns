@@ -21,9 +21,9 @@ function WeightRow({ product, canEdit, saved }: { product: ShippingProduct; canE
     return <tr className="border-t border-border">
         <td className="p-3"><div className="font-medium break-words">{product.name}</div>
             <div className="text-xs text-muted-foreground">{product.sku || "No SKU in inFlow"}</div></td>
-        <td className="p-3"><Input aria-label={`Weight in pounds for ${product.name}`} type="number" min="0.001" max="150" step="0.001" value={weight} onChange={e => setWeight(e.target.value)} disabled={!canEdit} className="w-32" /></td>
+        {canEdit && <td className="p-3"><Input aria-label={`Weight in pounds for ${product.name}`} type="number" min="0.001" max="150" step="0.001" value={weight} onChange={e => setWeight(e.target.value)} className="w-32" /></td>}
         <td className="p-3">{product.weight_lb === null ? <span className="text-amber-600">Weight needed</span> : `${product.weight_lb} lb`}</td>
-        <td className="p-3">{canEdit && <Button size="sm" disabled={mutation.isPending || !weight || Number(weight) <= 0 || Number(weight) > 150} onClick={() => mutation.mutate()}>Save weight</Button>}</td>
+        {canEdit && <td className="p-3"><Button size="sm" disabled={mutation.isPending || !weight || Number(weight) <= 0 || Number(weight) > 150} onClick={() => mutation.mutate()}>Save weight</Button></td>}
     </tr>;
 }
 
@@ -50,10 +50,9 @@ export default function ShippingProducts() {
             <Input aria-label="Search shipping products" placeholder="Search products or SKU…" value={search} onChange={e => setSearch(e.target.value)} className="max-w-sm" />
             <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={missingOnly} onChange={e => setMissingOnly(e.target.checked)} />Missing weights only</label>
         </div>
-        {!isAdmin && <p className="text-xs text-muted-foreground">Ask an admin to maintain weights.</p>}
         {query.isPending ? <p>Loading products…</p> : query.isError ? <p role="alert">Could not load products. <Button onClick={() => void query.refetch()}>Retry</Button></p> :
             <div className="overflow-x-auto rounded-xl border border-border"><table className="w-full text-left text-sm">
-                <thead className="bg-muted/40"><tr><th className="p-3">Product</th><th className="p-3">Unit weight (lb)</th><th className="p-3">Saved weight</th><th className="p-3">Action</th></tr></thead>
+                <thead className="bg-muted/40"><tr><th className="p-3">Product</th>{isAdmin && <th className="p-3">Unit weight (lb)</th>}<th className="p-3">Saved weight</th>{isAdmin && <th className="p-3">Action</th>}</tr></thead>
                 <tbody>{products.map(product => <WeightRow key={`${product.product_id}-${product.weight_lb}`} product={product} canEdit={isAdmin} saved={refresh} />)}</tbody>
             </table>{products.length === 0 && <p className="p-6 text-sm">{query.data?.length ? "No matching products."
                 : isAdmin ? "Refresh the inFlow catalog to load active products. Saved weights will be kept."

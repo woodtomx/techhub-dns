@@ -52,9 +52,10 @@ describe("Order-first shipping queue", () => {
         expect(await screen.findByLabelText("Select TH000178")).toBeEnabled();
         expect(screen.getByLabelText("Select TH000196-P")).toBeEnabled();
         expect(screen.queryByLabelText("Destination city")).not.toBeInTheDocument();
-        expect(screen.queryByText("Sandbox API key")).not.toBeInTheDocument();
+        expect(screen.queryByText("API key")).not.toBeInTheDocument();
         expect(screen.queryByText(/Address needs review/)).not.toBeInTheDocument();
         expect(screen.getByLabelText("Select TH-RESERVED")).toBeDisabled();
+        expect(screen.queryByText("Saved packing plan")).toBeNull();
         expect(screen.getByLabelText("Select TH-EMPTY")).toBeDisabled();
     });
 
@@ -182,7 +183,7 @@ it("opens the entire packing plan from a member on the selection screen and canc
     vi.mocked(shippingApi.workspace).mockResolvedValue(planWorkspace);
     const user = openQueue();
     await user.click(await screen.findByRole("button", { name: "Clear packing plan for TH-FOLLOWER" }));
-    expect(await screen.findByText("All 2 order(s) in this plan:")).toBeInTheDocument();
+    expect(await screen.findByText("2 orders in this plan")).toBeInTheDocument();
     expect(shippingApi.workspace).toHaveBeenCalledWith("reserved");
     await user.click(screen.getByRole("button", { name: "Keep packing plan" }));
     expect(shippingApi.releasePacking).not.toHaveBeenCalled();
@@ -198,7 +199,7 @@ it("clears a plan and reselects its members without mixing in a different locati
     });
     const user = openQueue(); await user.click(await screen.findByLabelText("Select TH000178"));
     await user.click(screen.getByRole("button", { name: "Clear packing plan for TH-RESERVED" }));
-    await screen.findByText("All 2 order(s) in this plan:");
+    await screen.findByText("2 orders in this plan");
     await user.click(screen.getByRole("button", { name: "Clear packing plan", exact: true }));
     await waitFor(() => expect(shippingApi.releasePacking).toHaveBeenCalledWith("reserved", "saved-shipment", 7));
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
@@ -222,7 +223,7 @@ it("requires reviewing again after a stale release fails", async () => {
     vi.mocked(shippingApi.workspace).mockResolvedValue(planWorkspace);
     vi.mocked(shippingApi.releasePacking).mockRejectedValue(new Error("Packing changed"));
     const user = openQueue(); await user.click(await screen.findByRole("button", { name: "Clear packing plan for TH-RESERVED" }));
-    await screen.findByText("All 2 order(s) in this plan:");
+    await screen.findByText("2 orders in this plan");
     vi.mocked(shippingApi.workspace).mockResolvedValue({ ...planWorkspace, shipment: { ...planWorkspace.shipment!, id: "replacement" } });
     await user.click(screen.getByRole("button", { name: "Clear packing plan", exact: true }));
     await screen.findByText(/This plan changed or shipment creation has started/);
@@ -234,7 +235,7 @@ it("allows retrying a failed plan inspection", async () => {
     vi.mocked(shippingApi.workspace).mockRejectedValueOnce(new Error("offline")).mockResolvedValue(planWorkspace);
     const user = openQueue(); await user.click(await screen.findByRole("button", { name: "Clear packing plan for TH-RESERVED" }));
     await user.click(await screen.findByRole("button", { name: "Retry plan" }));
-    await screen.findByText("All 2 order(s) in this plan:");
+    await screen.findByText("2 orders in this plan");
     expect(screen.getByRole("button", { name: "Clear packing plan", exact: true })).toBeEnabled();
 });
 
@@ -257,8 +258,9 @@ it.each(["sandbox", "production"])("confirms one %s handoff for all members with
     await user.click((await screen.findAllByRole("button", { name: "Mark Shipped" }))[1]);
     expect(screen.getByText("TH000178 · TH000196-P")).toBeInTheDocument();
     const dialog = screen.getByRole("dialog");
-    if (environment === "sandbox") expect(dialog).toHaveTextContent("writes tracking to the connected inFlow account");
-    else expect(dialog).toHaveTextContent("FedEx received every box");
+    expect(dialog).toHaveTextContent("FedEx received every box");
+    expect(dialog).toHaveTextContent("send tracking to inFlow");
+    expect(dialog).not.toHaveTextContent(/sandbox|\btest\b|invalid for shipping/i);
     await user.click(screen.getByRole("button", { name: "Back" }));
     expect(shippingApi.handoff).not.toHaveBeenCalled();
     await user.click(screen.getAllByRole("button", { name: "Mark Shipped" })[0]);

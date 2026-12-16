@@ -76,5 +76,8 @@ def test_system_status_requires_admin_and_never_claims_an_untested_connection(co
         fedex = response.get_json()["fedex"]
         assert fedex["status"] == "configured"
         assert fedex["connection_verified"] is False
-        assert len(fedex["checks"]) == 5
+        assert fedex["name"] == "FedEx"
+        assert [row["label"] for row in fedex["checks"]] == [
+            "Label creation enabled", "API key", "API secret", "FedEx account", "Sender address and phone",
+        ]
         assert settings.fedex_client_secret not in response.get_data(as_text=True)

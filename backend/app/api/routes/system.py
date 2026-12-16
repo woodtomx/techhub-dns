@@ -2737,16 +2737,14 @@ def _get_fedex_status():
     enabled = carrier.enabled
     details = "Setup incomplete. Check the server configuration and reload the web app."
     mismatch = "fedex_environment" in setup["missing"]
-    name = "FedEx Production" if carrier.live else "FedEx Sandbox"
     if mismatch:
-        name = "FedEx"
         details = "FEDEX_ENVIRONMENT does not match this site. Check the server settings and reload."
         enabled = False
     elif setup["configured"]:
         details = ("Rates only. Live label creation is disabled." if not enabled else
                    "Configuration loaded. Get a price in packing to verify Rates API access.")
     return {
-        "name": name, "enabled": enabled, "configured": setup["configured"],
+        "name": "FedEx", "enabled": enabled, "configured": setup["configured"],
         "status": "configured" if setup["configured"] else "warning" if enabled or mismatch else "disabled",
         "details": details,
         "environment": setup["environment"], "connection_verified": setup["connection_verified"],

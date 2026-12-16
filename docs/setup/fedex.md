@@ -24,7 +24,7 @@ Use the normal deployment process for database migrations and install backend de
 ## Brother QL-1110NWB setup
 
 1. Keep the existing picklist agent running. In **Settings → Overview → FedEx label printer**, download the Windows agent from the site that will send labels.
-2. Extract it into a separate folder on the print PC. Choose the correct Brother queue and 4 × 6 portrait stock. Run `SETUP.cmd` and `PRINT-TEST-LABEL.cmd`. Check all four edges and the one-inch line.
+2. Extract it into a separate folder on the print PC. Choose the correct Brother queue and 4 × 6 portrait stock. Run `SETUP.cmd` and `CHECK-ALIGNMENT.cmd`. Check all four edges and the one-inch line.
 3. Review the waiting jobs. Starting the agent prints pending labels for the paired site. Generate a pairing code and run `START-LABEL-AGENT.cmd` on the PC. Enter the code within ten minutes.
 4. Verify **Agent online**, the PC name and the Windows queue. Leave the window open. After a restart, use the same Windows account and folder to run `START-LABEL-AGENT.cmd` again. Windows protects the saved device key.
 

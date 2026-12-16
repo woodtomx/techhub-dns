@@ -61,13 +61,13 @@ const fedexStatusFixture: SystemStatusResponse = {
     graph_api: { name: "Microsoft Graph", enabled: true, configured: true, status: "active", details: "Graph ready" },
     sharepoint: { name: "SharePoint", enabled: true, configured: true, status: "active", details: "Connected to example SharePoint" },
     inflow_sync: { name: "Inflow Sync", enabled: true, configured: true, status: "active", details: "Sync ready" },
-    fedex: { name: "FedEx Sandbox", enabled: true, configured: true, status: "configured",
+    fedex: { name: "FedEx", enabled: true, configured: true, status: "configured",
         details: "Configuration loaded. Authentication is verified by getting a price in packing.", environment: "sandbox", connection_verified: false,
         checks: [
             { setting: "FEDEX_ENABLED", label: "Shipping enabled", status: "enabled" },
-            { setting: "FEDEX_CLIENT_ID", label: "Sandbox API key", status: "set" },
-            { setting: "FEDEX_CLIENT_SECRET", label: "Sandbox API secret", status: "set" },
-            { setting: "FEDEX_ACCOUNT_NUMBER", label: "FedEx test account", status: "set" },
+            { setting: "FEDEX_CLIENT_ID", label: "API key", status: "set" },
+            { setting: "FEDEX_CLIENT_SECRET", label: "API secret", status: "set" },
+            { setting: "FEDEX_ACCOUNT_NUMBER", label: "FedEx account", status: "set" },
             { setting: "FEDEX_SHIPPER_JSON", label: "Sender address and phone", status: "valid" },
         ] },
 };
@@ -226,9 +226,9 @@ describe("Settings", () => {
     it("shows redacted FedEx setup beside other admin system statuses", async () => {
         mockedSettingsApi.getSystemStatus.mockResolvedValue(fedexStatusFixture);
         renderWithProviders(<Settings />);
-        const key = await screen.findByText("Sandbox API key");
+        const key = await screen.findByText("API key");
         expect(within(key.parentElement!).getByText("Set")).toBeInTheDocument();
-        expect(screen.getAllByText("FedEx Sandbox")).toHaveLength(2);
+        expect(screen.getAllByText("FedEx")).toHaveLength(2);
         expect(screen.getAllByText(/Authentication is verified/).length).toBeGreaterThan(0);
         expect(screen.queryByPlaceholderText(/API key/i)).not.toBeInTheDocument();
         fireEvent.click(screen.getByRole("button", { name: "Refresh system status" }));
@@ -238,10 +238,10 @@ describe("Settings", () => {
     it("shows a missing key explicitly to admins", async () => {
         mockedSettingsApi.getSystemStatus.mockResolvedValue({ ...fedexStatusFixture, fedex: {
             ...fedexStatusFixture.fedex!, configured: false, status: "warning",
-            checks: [{ setting: "FEDEX_CLIENT_ID", label: "Sandbox API key", status: "missing" }],
+            checks: [{ setting: "FEDEX_CLIENT_ID", label: "API key", status: "missing" }],
         } });
         renderWithProviders(<Settings />);
-        const key = await screen.findByText("Sandbox API key");
+        const key = await screen.findByText("API key");
         expect(within(key.parentElement!).getByText("Missing")).toBeInTheDocument();
     });
 
@@ -294,7 +294,7 @@ describe("Settings", () => {
         renderWithProviders(<Settings />);
         await screen.findByRole("heading", { name: "Settings" });
         expect(mockedSettingsApi.getLabelPrinter).toHaveBeenCalled();
-        expect(await screen.findByText("Production · Brother QL-1110NWB")).toBeInTheDocument();
+        expect(await screen.findByText("Brother QL-1110NWB")).toBeInTheDocument();
     });
 
     it("does not request or display system credential diagnostics for non-admin users", async () => {
@@ -306,8 +306,8 @@ describe("Settings", () => {
         expect(mockedSettingsApi.getSystemStatus).not.toHaveBeenCalled();
         expect(mockedSettingsApi.getLabelPrinter).not.toHaveBeenCalled();
         expect(screen.queryByText("FedEx label printer")).not.toBeInTheDocument();
-        expect(screen.queryByText("FedEx Sandbox")).not.toBeInTheDocument();
-        expect(screen.queryByText("Sandbox API key")).not.toBeInTheDocument();
+        expect(screen.queryByText("FedEx")).not.toBeInTheDocument();
+        expect(screen.queryByText("API key")).not.toBeInTheDocument();
         expect(screen.queryByText("System status")).not.toBeInTheDocument();
     });
 

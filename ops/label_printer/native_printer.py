@@ -109,7 +109,7 @@ def test_page():
     with pymupdf.open() as pdf:
         page = pdf.new_page(width=288, height=432)
         page.draw_rect((14, 14, 274, 418))
-        page.insert_text((30, 65), "TECHHUB PRINT TEST", fontsize=19)
+        page.insert_text((30, 65), "LABEL ALIGNMENT", fontsize=19)
         page.insert_text((30, 101), "4 x 6 inches   /   Portrait", fontsize=13)
         page.insert_text((30, 132), "All four borders should be visible.", fontsize=12)
         page.draw_line((30, 192), (102, 192), width=2)

@@ -82,9 +82,8 @@ class FedExService:
         config = self.config_status()
         checks = [{"setting": "FEDEX_ENABLED", "label": "Label creation enabled",
                    "status": "enabled" if self.enabled else "disabled"}]
-        mode = "Production" if self.live else "Sandbox"
-        for field, label in (("client_id", mode + " API key"), ("client_secret", mode + " API secret"),
-                             ("account_number", "FedEx production account" if self.live else "FedEx test account")):
+        for field, label in (("client_id", "API key"), ("client_secret", "API secret"),
+                             ("account_number", "FedEx account")):
             name = "fedex_" + field
             checks.append({"setting": name.upper(), "label": label,
                            "status": "set" if str(getattr(settings, name, None) or "").strip() else "missing"})

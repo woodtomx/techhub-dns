@@ -28,6 +28,7 @@ afterEach(() => { cleanup(); clients.splice(0).forEach(client => client.clear())
 it("shows one row per batch with tracking, quote and reopen link", async () => {
     open(); await screen.findByText("TH-EX-1 · TH-EX-2");
     expect(screen.getByText("MOCK-TRACKING")).toBeInTheDocument();
+    expect(screen.queryByText(/sandbox|environment/i)).not.toBeInTheDocument();
     expect(screen.getByText("USD 12.34")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Open shipment / labels" })).toHaveAttribute("href", "/shipping/orders/primary?from=history");
 });

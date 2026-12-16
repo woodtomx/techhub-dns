@@ -19,7 +19,7 @@ ROOT = Path(__file__).resolve().parents[4]
 # The deployment directory may be a link to a release directory.
 DEV_CHECKOUT = ROOT.name == "techhub-dns-dev" or ROOT == Path("/home/techhub/techhub-dns-dev").resolve()
 PC_FILES = (
-    "SETUP.cmd", "PRINT-TEST-LABEL.cmd", "START-LABEL-AGENT.cmd",
+    "SETUP.cmd", "CHECK-ALIGNMENT.cmd", "START-LABEL-AGENT.cmd",
     "label_agent.py", "native_printer.py", "requirements.txt", "READ-ME-FIRST.txt",
 )
 
@@ -35,7 +35,7 @@ def deployment_only():
     if request.host.lower() not in {host, f"{host}:443"}:
         return jsonify(error=f"Open printer settings at https://{host}/settings."), 404
     if not production_checkout() and not DEV_CHECKOUT:
-        return jsonify(error="The dev web app is using an unexpected deployment folder. Check its startup command."), 404
+        return jsonify(error="The web app is using an unexpected deployment folder. Check its startup command."), 404
     if is_dev_auth_bypass_enabled():
         return jsonify(error="Printer pairing requires normal TechHub sign-in. Local login bypass is enabled."), 404
     if request.method == "POST" and not request.is_json:

@@ -25,10 +25,10 @@ export function ClearPackingPlanDialog({ order, onClose, onCleared }: {
     });
     return <Dialog open onOpenChange={open => { if (!open && !clear.isPending) onClose(); }}><DialogContent>
         <DialogHeader><DialogTitle>Clear this packing plan?</DialogTitle>
-            <DialogDescription>This returns every order in this plan to order selection and clears its saved boxes, recipient selection and price. You will pack the new selection again. QA status stays unchanged. This does not cancel a FedEx shipment.</DialogDescription></DialogHeader>
+            <DialogDescription>All listed orders return to Ready orders. This clears the boxes, recipient and quote. QA status stays unchanged.</DialogDescription></DialogHeader>
         {query.isPending && <p>Loading packing plan…</p>}
         {query.isError && <p role="alert">Could not load this packing plan. <Button variant="outline" onClick={() => void query.refetch()}>Retry plan</Button></p>}
-        {query.data && <div className="space-y-2 text-sm"><p className="font-medium">All {query.data.orders.length} order(s) in this plan:</p>
+        {query.data && <div className="space-y-2 text-sm"><p className="font-medium">{query.data.orders.length} {query.data.orders.length === 1 ? "order" : "orders"} in this plan</p>
             <ul className="max-h-48 list-disc overflow-y-auto pl-5">{query.data.orders.map(member => <li key={member.id}>{member.order_number}</li>)}</ul>
             {!allowed && <p role="alert">This plan changed or shipment creation has started. Refresh the queue before continuing.</p>}
         </div>}

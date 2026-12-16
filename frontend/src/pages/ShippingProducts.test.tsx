@@ -79,8 +79,11 @@ it("requires the first active catalog refresh before uploading a CSV", async () 
     expect(screen.getByText("Refresh inFlow catalog")).toBeEnabled();
 });
 
-it("keeps imports admin only", () => {
+it("shows staff the saved weights without duplicate inputs or admin actions", async () => {
     openPage(false);
+    expect(await screen.findByText("Weight needed")).toBeInTheDocument();
+    expect(screen.queryByRole("spinbutton")).toBeNull();
+    expect(screen.queryByRole("columnheader", { name: "Action" })).toBeNull();
     expect(screen.queryByText("Import weights CSV")).toBeNull();
     expect(screen.queryByLabelText("Product weights CSV")).toBeNull();
 });

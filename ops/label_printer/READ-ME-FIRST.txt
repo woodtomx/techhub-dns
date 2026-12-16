@@ -1,8 +1,8 @@
 TECHHUB   /   BROTHER QL-1110NWB
 
 Keep the original picklist agent running. Close any earlier label agent.
-This agent never needs the production .env, the picklist key or a PDF viewer.
-Verify the site in step 4. Production labels are real. Discard dev samples.
+This agent never needs the server .env, the picklist key or a PDF viewer.
+Use the site listed in step 4 to pair this agent.
 
 1. On the print PC, extract this ZIP to a new local folder. Keep the folder.
    In Windows Printers & scanners, open the Brother's printing preferences.
@@ -11,7 +11,7 @@ Verify the site in step 4. Production labels are real. Discard dev samples.
 2. Double-click SETUP.cmd. It finds the QL-1110NWB and installs the libraries
    in a separate .venv. Select the right queue if there are multiple Brothers.
    Setup uses Python 3.12 or another compatible Python and internet access.
-3. Double-click PRINT-TEST-LABEL.cmd. Check one test page, all four edges,
+3. Double-click CHECK-ALIGNMENT.cmd. Check all four edges
    and the one-inch line. This works offline after setup and needs no code.
 4. Open https://dev-techhub.pythonanywhere.com/settings as a TechHub admin.
    Under Overview, find FedEx label printer. Review the number waiting.

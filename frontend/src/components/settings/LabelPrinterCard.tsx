@@ -53,7 +53,7 @@ export function LabelPrinterCard() {
             <CardHeader className="flex flex-row items-start justify-between gap-3 space-y-0">
                 <div>
                     <CardTitle className="flex items-center gap-2 text-base"><Printer className="h-4 w-4" />FedEx label printer</CardTitle>
-                    <CardDescription>{window.location.hostname === "techhub.pythonanywhere.com" ? "Production" : "Dev sandbox"} · Brother QL-1110NWB</CardDescription>
+                    <CardDescription>Brother QL-1110NWB</CardDescription>
                 </div>
                 <Button size="sm" variant="outline" aria-label="Refresh label printer" disabled={busy || isFetching} onClick={() => void refetch()}>
                     <RefreshCw className="h-4 w-4" />
@@ -73,7 +73,7 @@ export function LabelPrinterCard() {
                         <p className="text-muted-foreground">Last check-in · {formatTimestamp(data.last_seen)}</p>
                         {!data.online && <p>Open START-LABEL-AGENT.cmd on the print PC.</p>}
                     </div> : <>
-                        <p>Generate the code here. On the print PC, extract the ZIP, run SETUP.cmd and PRINT-TEST-LABEL.cmd, then enter the code in START-LABEL-AGENT.cmd.</p>
+                        <p>Generate the code here. On the print PC, extract the ZIP, run SETUP.cmd and CHECK-ALIGNMENT.cmd, then enter the code in START-LABEL-AGENT.cmd.</p>
                         {visibleCode ? <div role="status" className="space-y-1 rounded-lg border bg-muted/30 p-3">
                             <p className="select-all break-all font-mono text-lg font-semibold">{code.code}</p>
                             <p>Single use · Expires at {new Date(code.expires_at).toLocaleTimeString()}</p>
