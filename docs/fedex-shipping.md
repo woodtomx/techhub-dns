@@ -57,9 +57,15 @@ Open **Shipping → Shipment history** and search by order number or master trac
 | Completed | Windows accepted the job. Verify the physical label and barcode. |
 | Missing or damaged label | Once the previous job has ended, choose **Reprint saved label**. It keeps the original tracking number. |
 | Label sizing error | Inspect **Download carrier original**. Never crop through a barcode. |
-| Uncertain FedEx result | Give the shipment reference to an admin for reconciliation before creating another shipment. |
+| Needs review | Open the shipment and check the error, time and reference. Ask an admin to review the attempt. |
 
 **Download 4 × 6 label PDF** provides the prepared label for manual printing. Check for duplicate copies before applying labels.
+
+### Reopen packing
+
+If FedEx may have received a live request, verify with FedEx that no shipment was created. If tracking exists, keep the order on hold and use the original shipment.
+
+When no response, tracking, label or print job was saved, an admin can choose **Reopen packing → Return to packing**. The orders, boxes and recipient stay together. Reopening clears the quote and sends nothing to FedEx or inFlow. Choose **Get FedEx prices**, review the service and select **Create FedEx labels** once.
 
 ## Product names, SKUs, and saved weights
 

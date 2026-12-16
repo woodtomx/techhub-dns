@@ -10,7 +10,7 @@ import ShippingWorkspace from "./ShippingWorkspace";
 
 const auth = vi.hoisted(() => ({ isAdmin: false }));
 vi.mock("../contexts/AuthContext", () => ({ useAuth: () => auth }));
-vi.mock("../api/shipping", () => ({ shippingApi: { workspace: vi.fn(), contacts: vi.fn(), save: vi.fn(), releasePacking: vi.fn(), download: vi.fn(), retryInflow: vi.fn(), create: vi.fn(), print: vi.fn() } }));
+vi.mock("../api/shipping", () => ({ shippingApi: { workspace: vi.fn(), contacts: vi.fn(), save: vi.fn(), releasePacking: vi.fn(), reopen: vi.fn(), download: vi.fn(), retryInflow: vi.fn(), create: vi.fn(), print: vi.fn() } }));
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn(), info: vi.fn() } }));
 
 const destination: Recipient = { name: "Saved Galveston Receiver", company: "Example Office", phone: "4095550100",
@@ -429,4 +429,49 @@ it.each(["sandbox", "production"])("offers inFlow-only retry after a confirmed %
     expect(shippingApi.retryInflow).toHaveBeenCalledWith("order-1", 7);
     expect(shippingApi.create).not.toHaveBeenCalled();
     expect(shippingApi.print).not.toHaveBeenCalled();
+});
+
+it.each(["sandbox", "production"])("reopens %s packing only after admin review and never auto-submits", async environment => {
+    auth.isAdmin = true;
+    const saved = savedWorkspace("needs_review");
+    saved.config.environment = environment;
+    Object.assign(saved.shipment!, { environment, can_reopen: true, last_error: "FedEx returned HTTP 502." });
+    const draft = savedWorkspace();
+    draft.config.environment = environment;
+    Object.assign(draft.shipment!, { environment, revision: 8 });
+    vi.mocked(shippingApi.workspace).mockResolvedValue(saved);
+    vi.mocked(shippingApi.reopen).mockImplementation(async () => {
+        vi.mocked(shippingApi.workspace).mockResolvedValue(draft);
+        return draft.shipment!;
+    });
+    const user = openWorkspace();
+    const button = await screen.findByRole("button", { name: "Reopen packing" });
+    expect(screen.getByRole("alert")).toHaveTextContent("HTTP 502");
+    await user.click(button);
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(shippingApi.reopen).not.toHaveBeenCalled();
+    await user.click(button);
+    const dialog = within(screen.getByRole("dialog"));
+    expect(dialog.getByText("TH-EXAMPLE")).toBeInTheDocument();
+    const submit = dialog.getByRole("button", { name: "Return to packing" });
+    if (environment === "production") {
+        expect(submit).toBeDisabled();
+        await user.click(dialog.getByRole("checkbox"));
+    }
+    await user.click(submit);
+    expect(shippingApi.reopen).toHaveBeenCalledWith("order-1", "saved-draft", 7, environment === "production");
+    expect(await screen.findByRole("button", { name: "Get FedEx prices" })).toBeEnabled();
+    expect(shippingApi.create).not.toHaveBeenCalled();
+    expect(shippingApi.print).not.toHaveBeenCalled();
+    expect(shippingApi.retryInflow).not.toHaveBeenCalled();
+});
+
+it.each([[false, true], [true, false]])("restricts recovery to admins and eligible attempts (%s, %s)", async (admin, eligible) => {
+    auth.isAdmin = admin;
+    const saved = savedWorkspace("needs_review");
+    saved.shipment!.can_reopen = eligible;
+    vi.mocked(shippingApi.workspace).mockResolvedValue(saved);
+    openWorkspace();
+    await screen.findByText(/Shipment reference/);
+    expect(screen.queryByRole("button", { name: "Reopen packing" })).toBeNull();
 });

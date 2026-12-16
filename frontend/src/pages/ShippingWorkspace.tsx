@@ -57,6 +57,8 @@ function PackingEditor({ data, orderId, refresh }: { data: Workspace; orderId: s
     });
     const [dirty, setDirty] = useState(false);
     const [confirm, setConfirm] = useState(false);
+    const [reviewReopen, setReviewReopen] = useState(false);
+    const [verified, setVerified] = useState(false);
     const [serviceOverride, setServiceOverride] = useState<string | null>(null);
     const [selectedContact, setSelectedContact] = useState(shipment?.draft.contact_id ?? data.contact_id ?? "");
     const live = data.config.environment === "production";
@@ -141,7 +143,16 @@ function PackingEditor({ data, orderId, refresh }: { data: Workspace; orderId: s
         onError: (error: unknown) => toast.error(extractApiErrorMessage(error, "Check the saved shipment before retrying inFlow.")),
         onSettled: refresh,
     });
-    const busy = save.isPending || create.isPending || rates.isPending || sync.isPending;
+    const reopen = useMutation({
+        mutationFn: () => shippingApi.reopen(orderId, shipment!.id, shipment!.revision, verified),
+        onSuccess: () => {
+            setReviewReopen(false);
+            toast.success("Packing reopened. Get FedEx prices to continue.");
+        },
+        onError: (error: unknown) => toast.error(extractApiErrorMessage(error, "Could not reopen packing.")),
+        onSettled: refresh,
+    });
+    const busy = save.isPending || create.isPending || rates.isPending || sync.isPending || reopen.isPending;
     const recipientAllowed = manualOverride ? isAdmin : !!selectedContact && !contactChanged;
     const quote = shipment?.draft.rate_quote;
     const defaultRate = quote?.options.find(option => option.service_type === shipment?.draft.service_type);
@@ -188,7 +199,34 @@ function PackingEditor({ data, orderId, refresh }: { data: Workspace; orderId: s
         {shipment?.last_error && <div role="alert" className="rounded-xl border border-destructive/50 p-4 text-sm">{shipment.last_error}</div>}
         {shipment && !editable && <section className="rounded-xl border border-border p-5 space-y-3">
             <h2 className="text-lg font-semibold">Shipment: {shippingStatusLabel(shipment.status)}</h2>
-            {shipment.status === "needs_review" && <p className="break-all text-xs text-muted-foreground">Give an admin this shipment reference: {shipment.id}</p>}
+            {shipment.status === "needs_review" && <>
+                <p className="break-all text-sm">Shipment reference: {shipment.id}</p>
+                {shipment.updated_at && <p className="text-sm text-muted-foreground">Last attempt: {new Date(shipment.updated_at).toLocaleString()}</p>}
+                {isAdmin && shipment.can_reopen && data.eligible && shipment.environment === data.config.environment ?
+                    <Dialog open={reviewReopen} onOpenChange={open => {
+                        if (!reopen.isPending) { setReviewReopen(open); setVerified(false); }
+                    }}>
+                        <Button disabled={busy} onClick={() => setReviewReopen(true)}>Reopen packing</Button>
+                        <DialogContent>
+                            <DialogHeader>
+                                <DialogTitle>Reopen packing?</DialogTitle>
+                                <DialogDescription>The boxes and recipient will stay saved. Get new prices and review the shipment before sending another request.</DialogDescription>
+                            </DialogHeader>
+                            <p className="break-words font-medium">{data.orders.map(order => order.order_number).join(" · ")}</p>
+                            {live && <label className="flex items-start gap-2 text-sm">
+                                <input type="checkbox" className="mt-1" checked={verified} disabled={busy} onChange={e => setVerified(e.target.checked)} />
+                                I verified with FedEx that no shipment was created for this attempt.
+                            </label>}
+                            <DialogFooter>
+                                <Button variant="outline" disabled={busy} onClick={() => { setReviewReopen(false); setVerified(false); }}>Cancel</Button>
+                                <Button disabled={busy || (live && !verified)} onClick={() => reopen.mutate()}>
+                                    {reopen.isPending ? "Reopening…" : "Return to packing"}
+                                </Button>
+                            </DialogFooter>
+                        </DialogContent>
+                    </Dialog>
+                    : <p className="text-sm">{isAdmin ? "Check the saved shipment with FedEx before proceeding." : "Ask an admin to review this shipment."}</p>}
+            </>}
             {shipment.master_tracking_number && <p>Master tracking: <strong>{shipment.master_tracking_number}</strong></p>}
             {!!shipment.inflow_orders?.length && <section aria-label="inFlow shipping" className="space-y-2 text-sm">
                 <h3 className="font-semibold">inFlow Ship tab{preview ? " preview" : ""}</h3>

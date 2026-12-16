@@ -9,7 +9,7 @@ from pydantic import ValidationError as SchemaError
 from app.api.auth_middleware import is_current_user_admin, is_dev_auth_bypass_enabled, require_admin, require_auth
 from app.database import get_db
 from app.services.shipping_environment import LIVE_HOST, production_checkout, shipping_site_matches
-from app.schemas.shipment import PackingDraft, PackingRelease, ProductWeightUpdate, ShipmentCreate, ShipmentCreationRequest, ShipmentHandoff, ShippingListChange
+from app.schemas.shipment import PackingDraft, PackingRelease, ProductWeightUpdate, ShipmentCreate, ShipmentCreationRequest, ShipmentHandoff, ShipmentReopen, ShippingListChange
 from app.services.shipment_service import ShipmentService
 from app.services.shipping_contacts import MAX_CSV_BYTES, import_fedex_contacts, saved_fedex_contacts
 from app.services.shipping_weights import MAX_WEIGHT_BYTES, weight_import
@@ -170,6 +170,17 @@ def release_packing(order_id):
     with get_db() as db:
         return jsonify({"order_ids": ShipmentService(db).release_draft(
             order_id, payload.shipment_id, payload.expected_revision, actor())})
+
+
+@bp.post("/orders/<order_id>/reopen")
+@require_admin
+def reopen_shipment(order_id):
+    payload = parse(ShipmentReopen)
+    with get_db() as db:
+        service = ShipmentService(db, is_admin=True)
+        shipment = service.reopen(order_id, payload.shipment_id, payload.expected_revision, actor(),
+                                  confirmed_no_shipment=payload.confirmed_no_shipment)
+        return jsonify(service.serialize(shipment, db))
 
 
 @bp.post("/orders/<order_id>/create")

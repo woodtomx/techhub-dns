@@ -29,6 +29,25 @@ class FedExRejected(Exception):
     """The request was rejected, or failed before shipment creation was attempted."""
 
 
+def creation_failure(exc: Exception) -> str:
+    """Safe to display and log. Never include raw exceptions, headers or carrier payloads."""
+    if isinstance(exc, httpx.HTTPStatusError):
+        return f"FedEx returned HTTP {exc.response.status_code} without confirming the shipment."
+    if isinstance(exc, httpx.ConnectTimeout):
+        return "The connection to FedEx timed out."
+    if isinstance(exc, httpx.ReadTimeout):
+        return "Timed out waiting for FedEx to confirm the shipment."
+    if isinstance(exc, httpx.TimeoutException):
+        return "The FedEx shipment request timed out."
+    if isinstance(exc, httpx.ConnectError):
+        return "TechHub could not connect to FedEx."
+    if isinstance(exc, httpx.TransportError):
+        return "The connection to FedEx was interrupted."
+    if isinstance(exc, (ValueError, httpx.DecodingError)):
+        return "TechHub could not read the FedEx shipment response."
+    return "TechHub could not confirm the shipment with FedEx."
+
+
 def fedex_party(recipient: dict) -> dict:
     return {
         "contact": {
@@ -218,7 +237,12 @@ class FedExService:
                 "Authorization": f"Bearer {token}", "x-customer-transaction-id": transaction_id,
                 "x-locale": "en_US", "Content-Type": "application/json",
             })
-        result = response.json()
+        # Gateways can return an HTML error page. Keep the HTTP status in that case.
+        try:
+            result = response.json()
+        except ValueError:
+            response.raise_for_status()
+            raise
         if 400 <= response.status_code < 500 and isinstance(result, dict) and result.get("errors") and not result.get("output"):
             codes = ", ".join(str(error.get("code", "REJECTED")) for error in result["errors"] if isinstance(error, dict))
             raise FedExRejected(f"FedEx rejected the shipment ({codes[:300]}). Correct the packing/address or account settings before retrying.")

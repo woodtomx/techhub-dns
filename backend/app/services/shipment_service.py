@@ -22,7 +22,7 @@ from app.models.system_setting import SystemSetting
 from app.schemas.shipment import PackingDraft, ProductWeightUpdate, ShipmentRecipient, ShippingListChange
 from app.services.audit_service import AuditService
 from app.services.fedex_inflow import matches_fedex_site, prepare_sync, sync_created
-from app.services.fedex_service import FedExRejected, FedExService, shipping_date
+from app.services.fedex_service import FedExRejected, FedExService, creation_failure, shipping_date
 from app.services.inflow_categories import excluded_from_shipping_catalog
 from app.services.inflow_service import InflowService
 from app.services.shipping_destinations import mixed_locations, order_city, packing_location_key
@@ -249,6 +249,9 @@ class ShipmentService:
             return None
         draft = dict(shipment.draft)
         draft.pop("approved_locations", None)
+        error = shipment.last_error
+        if shipment.status == "needs_review" and (error or "").startswith("FedEx outcome is uncertain."):
+            error = "TechHub could not confirm this shipment. The original error details were not recorded."
         sync = draft.pop("inflow_sync", None)
         if not sync and shipment.status == "created" and db is not None:
             # Saved labels can preview the mapping without being recreated.
@@ -273,7 +276,8 @@ class ShipmentService:
                                 for job in jobs if job.file_path == f"fedex://{shipment.id}/{i}"]}
                 for i, package in enumerate(shipment.packages or [])
             ],
-            "last_error": shipment.last_error,
+            "last_error": error,
+            "can_reopen": self.is_admin and not jobs and self._reopenable(shipment),
             "updated_at": to_utc_iso_z(shipment.updated_at),
         }
 
@@ -615,6 +619,50 @@ class ShipmentService:
         self.db.commit()
         return order_ids
 
+    def _reopenable(self, shipment: Shipment) -> bool:
+        # A saved response may contain usable tracking, even if PDF extraction failed.
+        return (shipment.status == "needs_review" and matches_fedex_site(shipment, self.carrier.environment)
+                and shipment.carrier_response is None and not shipment.packages
+                and not shipment.master_tracking_number and not shipment.draft.get("inflow_sync"))
+
+    def reopen(self, order_id: str, shipment_id: str, revision: int, actor: str, *,
+               confirmed_no_shipment: bool = False) -> Shipment:
+        """Return an unresolved request to packing without contacting FedEx or inFlow."""
+        if not self.is_admin:
+            raise ValidationError("Only an admin can reopen a shipment")
+        shipment = self.get(order_id)
+        if not shipment or shipment.id != shipment_id or shipment.revision != revision:
+            raise ConflictError("Shipment changed. Refresh before reopening.")
+        if (not self._reopenable(shipment) or
+                self.db.query(PrintJob).filter(PrintJob.file_path.like(f"fedex://{shipment.id}/%")).first()):
+            raise ConflictError("This shipment cannot be reopened. Check the saved shipment and tracking.")
+        if shipment.environment == "production" and confirmed_no_shipment is not True:
+            raise ValidationError("Confirm with FedEx that no shipment was created before reopening.")
+        members = [row.order_id for row in self.db.query(ShipmentOrder).filter_by(shipment_id=shipment.id)]
+        ids = sorted({shipment.order_id, *members})
+        if set(ids) != set(shipment.draft.get("order_ids") or [shipment.order_id]):
+            raise ConflictError("The orders in this shipment have changed.")
+        for member in ids:
+            self.order(member, ready=True)
+        draft = dict(shipment.draft)
+        draft.pop("rate_quote", None)
+        # Same revision guard as create. Old tabs cannot replay the previous quote.
+        updated = self.db.query(Shipment).filter(
+            Shipment.id == shipment_id, Shipment.status == "needs_review", Shipment.revision == revision,
+            Shipment.environment == self.carrier.environment,
+        ).update({"status": "draft", "draft": draft, "last_error": None,
+                  "revision": Shipment.revision + 1}, synchronize_session=False)
+        if not updated:
+            raise ConflictError("Shipment changed. Refresh before reopening.")
+        for member in ids:
+            AuditService(self.db).log_order_action(member, "fedex_packing_reopened", actor,
+                audit_metadata={"shipment_id": shipment_id, "revision": revision, "order_ids": ids,
+                                "environment": shipment.environment, "last_error": shipment.last_error,
+                                "confirmed_no_shipment": confirmed_no_shipment})
+        self.db.commit()
+        self.db.refresh(shipment)
+        return shipment
+
     def create(self, order_id: str, revision: int, actor: str, *, confirm_high_shipping_cost: bool = False,
                confirmed_production_shipment_id: str | None = None, service_override: str | None = None) -> Shipment:
         if service_override is not None and not self.is_admin:
@@ -677,10 +725,14 @@ class ShipmentService:
             shipment.status, shipment.last_error = "rejected", str(exc)
             self.db.commit()
             return shipment
-        except Exception:
+        except Exception as exc:
             # Includes timeouts: FedEx may have created it. Never auto-resubmit.
             shipment.status = "needs_review"
-            shipment.last_error = "FedEx outcome is uncertain. Reconcile this transaction with FedEx before creating another shipment."
+            shipment.last_error = creation_failure(exc)
+            logger.warning("FedEx shipment %s (%s) %s", shipment.id, type(exc).__name__, shipment.last_error)
+            AuditService(self.db).log_order_action(order_id, "fedex_confirmation_failed", actor,
+                audit_metadata={"shipment_id": shipment.id, "revision": shipment.revision,
+                                "reason": shipment.last_error, "environment": shipment.environment})
             self.db.commit()
             return shipment
         shipment.carrier_response = response

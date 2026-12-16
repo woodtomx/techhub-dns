@@ -82,3 +82,7 @@ class ShipmentHandoff(ShipmentCreate):
 
 class PackingRelease(ShipmentCreate):
     shipment_id: str = Field(min_length=1, max_length=36)
+
+
+class ShipmentReopen(PackingRelease):
+    confirmed_no_shipment: bool = Field(default=False, strict=True)

@@ -501,6 +501,7 @@ def test_http_routes_require_auth_and_admin_for_weights(db):
     with patch("app.api.routes.shipments.get_db", session), patch("app.api.auth_middleware.is_current_user_admin", return_value=False):
         assert client.put("/api/shipping/products/laptop", json={"name": "Laptop", "weight_lb": 5}, headers={"X-Test-User": "1"}).status_code == 403
         assert client.post("/api/shipping/contacts/import", headers={"X-Test-User": "1"}).status_code == 403
+        assert client.post("/api/shipping/orders/order-1/reopen", json={}, headers={"X-Test-User": "1"}).status_code == 403
         assert client.put("/api/shipping/orders/order-1/packing", json={}, headers={"X-Test-User": "1"}).status_code == 400
 
 
@@ -857,3 +858,137 @@ def test_rejected_upgrade_does_not_become_the_staff_default(db):
     staff = service(db)
     staff.create("order-1", rejected.revision, "staff")
     assert staff.carrier.build_request.call_args.args[0]["service_type"] == "FEDEX_GROUND"
+
+
+def uncertain(svc, exc=None):
+    shipment = svc.save_draft("order-1", plan(), "staff")
+    svc.quote_rates("order-1", shipment.revision, "staff")
+    svc.carrier.create_shipment.side_effect = exc or httpx.ReadTimeout("private error")
+    return svc.create("order-1", shipment.revision, "staff",
+                      confirmed_production_shipment_id=shipment.id, service_override="FEDEX_2_DAY")
+
+
+def test_reopen_old_attempt_keeps_reservation_and_requires_new_price(db, caplog):
+    from app.models.audit_log import SystemAuditLog
+    svc = service(db, is_admin=True)
+    shipment = uncertain(svc)
+    assert "Timed out waiting" in shipment.last_error
+    assert "private error" not in shipment.last_error + caplog.text
+    assert svc.workspace("order-1")["shipment"]["can_reopen"]
+    assert not service(db).workspace("order-1")["shipment"]["can_reopen"]
+    shipment.last_error = "FedEx outcome is uncertain. Reconcile this transaction with FedEx before creating another shipment."
+    db.commit()
+    old = shipment.revision
+    boxes, recipient = shipment.draft["boxes"], shipment.draft["recipient"]
+    svc.reopen("order-1", shipment.id, old, "admin")
+    assert shipment.status == "draft" and shipment.revision == old + 1 and not shipment.last_error
+    assert "rate_quote" not in shipment.draft
+    assert (shipment.draft["boxes"], shipment.draft["recipient"]) == (boxes, recipient)
+    assert svc.get("order-1").id == shipment.id
+    assert db.query(SystemAuditLog).filter_by(action="fedex_packing_reopened").one().user_id == "admin"
+    with pytest.raises(ConflictError):
+        svc.reopen("order-1", shipment.id, old, "admin")
+    with pytest.raises(ConflictError):
+        svc.create("order-1", old, "staff")
+    with pytest.raises(ValidationError, match="Get FedEx prices"):
+        svc.create("order-1", shipment.revision, "staff")
+    svc.carrier.create_shipment.assert_called_once()
+    assert not db.query(PrintJob).count()
+    svc.carrier.create_shipment.side_effect = None
+    svc.quote_rates("order-1", shipment.revision, "staff")
+    assert shipment.draft["service_type"] == "FEDEX_GROUND"
+    assert svc.create("order-1", shipment.revision, "staff").status == "created"
+    assert svc.carrier.create_shipment.call_count == 2 and db.query(PrintJob).count() == 1
+
+
+@pytest.mark.parametrize("block", ["staff", "site", "reference", "response", "print", "tracking",
+                                   "package", "handoff", "shipped", "creating", "created"])
+def test_reopen_refuses_conflicts(db, block):
+    svc = service(db, is_admin=True)
+    shipment = uncertain(svc)
+    if block == "staff":
+        svc.is_admin = False
+    elif block == "site":
+        shipment.environment = "production"
+    elif block == "response":
+        shipment.carrier_response = carrier_reply(1)
+    elif block == "print":
+        db.add(PrintJob(order_id="order-1", document_type="shipping_label", status="pending",
+                        trigger_source="automatic", file_path=f"fedex://{shipment.id}/0"))
+    elif block == "tracking":
+        shipment.master_tracking_number = "123"
+    elif block == "package":
+        shipment.packages = [{"tracking_number": "123"}]
+    elif block == "handoff":
+        shipment.draft = {**shipment.draft, "inflow_sync": {"handoff": True}}
+    elif block == "shipped":
+        svc.order("order-1").shipping_workflow_status = "shipped"
+    elif block in {"creating", "created"}:
+        shipment.status = block
+    db.commit()
+    with pytest.raises((ConflictError, ValidationError)):
+        svc.reopen("order-1", "another" if block == "reference" else shipment.id, shipment.revision,
+                   "actor", confirmed_no_shipment=True)
+    assert shipment.status != "draft"
+    svc.carrier.create_shipment.assert_called_once()
+
+
+def test_live_reopen_requires_explicit_confirmation(db):
+    svc = service(db, is_admin=True)
+    svc.carrier.environment = "production"
+    shipment = uncertain(svc)
+    with pytest.raises(ValidationError, match="Confirm with FedEx"):
+        svc.reopen("order-1", shipment.id, shipment.revision, "admin")
+    svc.reopen("order-1", shipment.id, shipment.revision, "admin", confirmed_no_shipment=True)
+    assert shipment.status == "draft"
+    svc.carrier.create_shipment.assert_called_once()
+
+
+def test_gateway_error_keeps_status_without_leaking_body(db):
+    svc = service(db, is_admin=True)
+    client_type = httpx.Client
+    def handler(request):
+        return httpx.Response(502, text="<html>SECRET-GATEWAY</html>")
+    with patch.object(FedExService, "_access_token", return_value="private"), \
+            patch("app.services.fedex_service.httpx.Client", side_effect=lambda **kw: client_type(transport=httpx.MockTransport(handler), **kw)):
+        with pytest.raises(httpx.HTTPStatusError) as error:
+            FedExService().create_shipment({}, "tx")
+    shipment = uncertain(svc, error.value)
+    assert shipment.status == "needs_review"
+    assert "HTTP 502" in shipment.last_error and "SECRET" not in shipment.last_error
+
+
+def test_admin_reopens_legacy_attempt_from_api_without_carrier_request(db):
+    from contextlib import contextmanager
+    from app.api.routes.shipments import bp
+    from app.api.middleware import register_error_handlers
+
+    shipment = uncertain(service(db, is_admin=True))
+    shipment.last_error = "FedEx outcome is uncertain. Reconcile this transaction with FedEx before creating another shipment."
+    db.commit()
+
+    @contextmanager
+    def session():
+        yield db
+
+    app = Flask(__name__)
+    app.register_blueprint(bp)
+    register_error_handlers(app)
+
+    @app.before_request
+    def identity():
+        g.user_id = "admin"
+
+    client = app.test_client()
+    url = "/api/shipping/orders/order-1"
+    with patch("app.api.routes.shipments.get_db", session), \
+         patch("app.api.auth_middleware.is_current_user_admin", return_value=True), \
+         patch("app.api.routes.shipments.is_current_user_admin", return_value=True), \
+         patch("app.services.fedex_service.httpx.Client", side_effect=AssertionError("Unexpected network request")):
+        saved = client.get(url).get_json()["shipment"]
+        assert saved["can_reopen"] and "not recorded" in saved["last_error"]
+        body = {"shipment_id": shipment.id, "expected_revision": saved["revision"], "confirmed_no_shipment": False}
+        assert client.post(url + "/reopen", json={**body, "confirmed_no_shipment": "false"}).status_code == 400
+        result = client.post(url + "/reopen", json=body)
+        assert result.status_code == 200 and result.get_json()["status"] == "draft"
+        assert client.post(url + "/reopen", json=body).status_code == 409

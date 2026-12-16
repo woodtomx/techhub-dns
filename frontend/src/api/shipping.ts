@@ -54,6 +54,8 @@ export interface RateOption {
 
 export interface Shipment {
     handoff_recorded?: boolean;
+    can_reopen?: boolean;
+    updated_at?: string | null;
     inflow_orders?: Array<{
         number: string;
         status: "preview" | "pending" | "synced" | "failed" | "blocked";
@@ -195,6 +197,10 @@ export const shippingApi = {
     },
     history: async (page = 1, search = "", removed = false): Promise<ShipmentHistory> =>
         (await apiClient.get("/shipping/history", { params: { page, search, removed: removed ? 1 : undefined } })).data,
+    reopen: async (orderId: string, shipmentId: string, revision: number, confirmedNoShipment: boolean): Promise<Shipment> =>
+        (await apiClient.post(`/shipping/orders/${orderId}/reopen`, {
+            shipment_id: shipmentId, expected_revision: revision, confirmed_no_shipment: confirmedNoShipment,
+        })).data,
     releasePacking: async (orderId: string, shipmentId: string, revision: number): Promise<{ order_ids: string[] }> =>
         (await apiClient.post(`/shipping/orders/${orderId}/packing/release`, { shipment_id: shipmentId, expected_revision: revision })).data,
     handoff: async (orderId: string, shipmentId: string, revision: number, orderIds: string[]): Promise<Shipment> =>
