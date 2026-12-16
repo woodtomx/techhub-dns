@@ -247,16 +247,21 @@ it("does not offer plan clearing for created or uncertain shipments", async () =
     expect(screen.queryByText(/draft/i)).not.toBeInTheDocument();
 });
 
-it("confirms all FedEx members once and posts one handoff without a sync step", async () => {
-    auth.isAdmin = true;
+it.each(["sandbox", "production"])("confirms one %s handoff for all members without a sync step", async environment => {
     const members = [first, second].map(order => ({ ...order, shipment_id: "labelled", shipment_status: "created",
-        shipment_environment: "production", shipment_revision: 3 }));
+        shipment_environment: environment, can_handoff: true, shipment_revision: 3 }));
     vi.mocked(shippingApi.queue).mockResolvedValue({ orders: members });
     vi.mocked(shippingApi.handoff).mockResolvedValue({ order_ids: ["order-1", "order-2"],
         inflow_orders: [{ status: "synced" }] } as Awaited<ReturnType<typeof shippingApi.handoff>>);
     const user = openQueue();
     await user.click((await screen.findAllByRole("button", { name: "Mark Shipped" }))[1]);
     expect(screen.getByText("TH000178 · TH000196-P")).toBeInTheDocument();
+    const dialog = screen.getByRole("dialog");
+    if (environment === "sandbox") expect(dialog).toHaveTextContent("writes tracking to the connected inFlow account");
+    else expect(dialog).toHaveTextContent("FedEx received every box");
+    await user.click(screen.getByRole("button", { name: "Back" }));
+    expect(shippingApi.handoff).not.toHaveBeenCalled();
+    await user.click(screen.getAllByRole("button", { name: "Mark Shipped" })[0]);
     expect(shippingApi.handoff).not.toHaveBeenCalled();
     await user.click(screen.getByRole("button", { name: "Confirm handoff" }));
     expect(shippingApi.handoff).toHaveBeenCalledWith("order-1", "labelled", 3, ["order-1", "order-2"]);
@@ -297,7 +302,7 @@ it("lets admins remove and restore a partial with labels and no remaining produc
 });
 
 it("does not offer a partial handoff when a batch member is missing", async () => {
-    vi.mocked(shippingApi.queue).mockResolvedValue({ orders: [{ ...reserved, shipment_size: 2, shipment_status: "created", shipment_environment: "production" }] });
+    vi.mocked(shippingApi.queue).mockResolvedValue({ orders: [{ ...reserved, shipment_size: 2, can_handoff: true, shipment_status: "created", shipment_environment: "production" }] });
     openQueue();
     await screen.findByText(/Restore all orders/);
     expect(screen.queryByRole("button", { name: "Mark Shipped" })).toBeNull();

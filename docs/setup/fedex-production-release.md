@@ -16,13 +16,7 @@ cd /home/techhub/techhub-dns/backend &&
 .venv/bin/python -m alembic current
 ```
 
-Install the added PDF dependency in the production virtualenv before the production merge. GitHub CI installs its own dependencies separately.
-
-```bash
-cd /home/techhub/techhub-dns/backend &&
-.venv/bin/python -m pip install "PyMuPDF==1.26.7" &&
-.venv/bin/python -c 'import pymupdf; print(pymupdf.VersionBind)'
-```
+The GitHub deployment installs the pinned PyMuPDF package in the target site’s backend virtual environment and checks the import before starting the deploy script. If this step fails, check that site’s virtual environment and package access before retrying.
 
 ## 2. FedEx account owner | Production access
 
@@ -46,7 +40,7 @@ Use `production` exactly. The service connects to `https://apis.fedex.com` in pr
 
 Review the complete diff and deploy the release candidate to dev before opening the production pull request. Verify split picks, remainder handling and serials separately before approving partial shipments.
 
-1. Wait for GitHub Actions to finish deploying dev. Verify `https://dev-techhub.pythonanywhere.com/health`, sign-in, sandbox rates, packing and printer status. Check that shipment history is readable and sandbox tracking cannot update inFlow.
+1. Wait for GitHub Actions to finish deploying dev. Verify `https://dev-techhub.pythonanywhere.com/health`, sign-in, sandbox rates, packing and printer status. With a dedicated inFlow test order, confirm **Mark Shipped** updates the **Ship** tab with the saved tracking. The connected inFlow account receives real updates even when FedEx is in sandbox.
 2. Review the **complete** [dev to main pull request](https://github.com/woodtomx/techhub-dns/compare/main...dev), including related catalog filters and delivery handoff notes. Recheck approval and all CI results. Choose **Create a merge commit** so the alignment workflow can fast-forward dev.
 3. Watch the production GitHub Actions deploy. It runs Alembic, builds the frontend and reloads the web app. Verify `https://techhub.pythonanywhere.com/health`, logs, sign-in, orders, QA, delivery, picklists and scheduler. Check `.venv/bin/python -m alembic current` from each backend after its deployment. Expect one head, `0029_merge_fedex_production`. Check retry rows and the due-time index. Do not stamp over errors or drop the queue.
 

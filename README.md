@@ -91,11 +91,11 @@ For an undeliverable order, use the run's recall action and enter the reason. Re
 
 ### Ship an Order
 
-**Check the FedEx environment before creating labels.** FedEx charges the account when it scans the package label. Creating or printing a label alone does not incur a shipping charge. Dev uses sandbox labels that cannot be used for delivery.
+**Check the FedEx environment before creating labels.** FedEx charges the account when it scans the package label. Creating or printing a label alone does not incur a shipping charge. **Mark Shipped updates the connected inFlow account on both sites.** On dev, use only orders intended for testing. Sandbox labels cannot be used for delivery.
 
 1. Open **Shipping → Ready orders** after QA. Select orders going to one recipient.
 2. Pack the units, choose a saved contact and review the lowest eligible rate. For urgent shipments, an admin can select **Override FedEx service** and choose another quoted rate.
-3. Create the labels and check each box. At carrier handoff, choose **Ready orders → Mark Shipped** on any member of the production shipment. Confirm the full list once.
+3. Create the labels and check each box. At handoff, select **Ready orders → Mark Shipped** on any order in the shipment. Review the full list and select **Confirm handoff** once.
 4. In **Shipment history**, verify tracking and the inFlow result for each order. **Delivered** records handoff to the carrier.
 
 Admins can remove stale entries from **Ready orders** or **Shipment history** independently. Use **Show removed** on the same tab to restore an entry. See [FedEx shipping](docs/fedex-shipping.md) for packing, reprints and recovery. Both sites run the same code and use the [same FedEx setting names](docs/setup/fedex.md). The backend uses `FEDEX_ENVIRONMENT=sandbox` by default. Set `FEDEX_ENVIRONMENT=production` with the live credentials only on the production site.

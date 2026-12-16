@@ -94,6 +94,7 @@ export interface ShippingQueueOrder extends ShippingOrderReference {
     shipment_revision?: number | null;
     shipment_size?: number | null;
     shipment_environment?: string | null;
+    can_handoff?: boolean;
     shipping_workflow_status: string | null;
 }
 export interface ShippingQueue {

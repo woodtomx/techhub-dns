@@ -195,12 +195,17 @@ def _send(inflow, sales_id, by_leg, ships):
     _require(confirmed and confirmed.get("salesOrderId") == sales_id and _confirmed(confirmed, packs, ships))
 
 
+def matches_fedex_site(shipment: Shipment, carrier_environment: str) -> bool:
+    """Both sites write to inFlow. Each site can use only its own FedEx labels."""
+    return carrier_environment in {"sandbox", "production"} and shipment.environment == carrier_environment
+
+
 def sync_created(db, shipment, actor, *, carrier_environment):
     """Retry only unfinished sales orders. Never submit to FedEx or print here."""
     state = shipment.draft.get("inflow_sync")
-    if (shipment.status != "created" or shipment.environment != "production"
-            or carrier_environment != "production" or not state or not state.get("handoff") or "plans" not in state):
-        raise ConflictError("Only saved production FedEx labels can update inFlow.")
+    if (shipment.status != "created" or not matches_fedex_site(shipment, carrier_environment)
+            or not state or not state.get("handoff") or not state.get("plans")):
+        raise ConflictError("Only a confirmed handoff from this FedEx environment can update inFlow.")
     groups = defaultdict(list)
     for owner, row in state["orders"].items():
         if row["status"] in {"pending", "failed"}:

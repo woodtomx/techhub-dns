@@ -10,6 +10,8 @@ on:
 jobs:
   release-gates:
     runs-on: ubuntu-latest
+    outputs:
+      label_pdf_requirement: ${{ steps.label-pdf.outputs.requirement }}
 
     steps:
       - name: Checkout repository
@@ -51,6 +53,15 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+
+      - name: Read the FedEx label PDF dependency
+        id: label-pdf
+        shell: bash
+        run: |
+          set -euo pipefail
+          requirement="$(grep '^PyMuPDF==' backend/requirements.txt)"
+          [[ "$requirement" =~ ^PyMuPDF==[0-9]+[.][0-9]+[.][0-9]+$ ]]
+          echo "requirement=$requirement" >> "$GITHUB_OUTPUT"
 
       - name: Fast backend gate
         shell: bash
@@ -123,17 +134,21 @@ jobs:
           ssh-keyscan -4 -H ssh.pythonanywhere.com >> ~/.ssh/known_hosts
           chmod 600 ~/.ssh/known_hosts
 
-      - name: Run deploy script over SSH
+      - name: Install FedEx label support and deploy over SSH
         shell: bash
         env:
+          LABEL_PDF_REQUIREMENT: ${{ needs.release-gates.outputs.label_pdf_requirement }}
           PA_USERNAME: ${{ secrets.PA_USERNAME }}
         run: |
           set -euo pipefail
+          python_bin=/home/techhub/techhub-dns-dev/backend/.venv/bin/python
           ssh -4 \
             -o AddressFamily=inet \
             -o StrictHostKeyChecking=yes \
             "${PA_USERNAME}@ssh.pythonanywhere.com" \
-            "PROJECT_ROOT=/home/techhub/techhub-dns-dev WEBAPP_DOMAIN=dev-techhub.pythonanywhere.com BRANCH=dev bash ~/techhub-dns-dev/scripts/deploy.sh"
+            "$python_bin -m pip install --disable-pip-version-check --only-binary=:all: '$LABEL_PDF_REQUIREMENT' && \
+             $python_bin -c 'import pymupdf' && \
+             PROJECT_ROOT=/home/techhub/techhub-dns-dev WEBAPP_DOMAIN=dev-techhub.pythonanywhere.com BRANCH=dev bash ~/techhub-dns-dev/scripts/deploy.sh"
 
       - name: Tail deploy.log on failure
         if: failure()
@@ -193,17 +208,21 @@ jobs:
           ssh-keyscan -4 -H ssh.pythonanywhere.com >> ~/.ssh/known_hosts
           chmod 600 ~/.ssh/known_hosts
 
-      - name: Run deploy script over SSH
+      - name: Install FedEx label support and deploy over SSH
         shell: bash
         env:
+          LABEL_PDF_REQUIREMENT: ${{ needs.release-gates.outputs.label_pdf_requirement }}
           PA_USERNAME: ${{ secrets.PA_USERNAME }}
         run: |
           set -euo pipefail
+          python_bin=/home/techhub/techhub-dns/backend/.venv/bin/python
           ssh -4 \
             -o AddressFamily=inet \
             -o StrictHostKeyChecking=yes \
             "${PA_USERNAME}@ssh.pythonanywhere.com" \
-            "PROJECT_ROOT=/home/techhub/techhub-dns WEBAPP_DOMAIN=techhub.pythonanywhere.com BRANCH=main bash ~/techhub-dns/scripts/deploy.sh"
+            "$python_bin -m pip install --disable-pip-version-check --only-binary=:all: '$LABEL_PDF_REQUIREMENT' && \
+             $python_bin -c 'import pymupdf' && \
+             PROJECT_ROOT=/home/techhub/techhub-dns WEBAPP_DOMAIN=techhub.pythonanywhere.com BRANCH=main bash ~/techhub-dns/scripts/deploy.sh"
 
       - name: Tail deploy.log on failure
         if: failure()

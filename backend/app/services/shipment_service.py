@@ -21,7 +21,7 @@ from app.models.shipping_contact import ShippingContact
 from app.models.system_setting import SystemSetting
 from app.schemas.shipment import PackingDraft, ProductWeightUpdate, ShipmentRecipient, ShippingListChange
 from app.services.audit_service import AuditService
-from app.services.fedex_inflow import prepare_sync, sync_created
+from app.services.fedex_inflow import matches_fedex_site, prepare_sync, sync_created
 from app.services.fedex_service import FedExRejected, FedExService, shipping_date
 from app.services.inflow_categories import excluded_from_shipping_catalog
 from app.services.inflow_service import InflowService
@@ -197,6 +197,9 @@ class ShipmentService:
                 "shipment_size": len(shipment.draft.get("order_ids") or [order.id]) if shipment else None,
                 "shipment_revision": shipment.revision if shipment else None,
                 "shipment_environment": shipment.environment if shipment else None,
+                "can_handoff": bool(shipment and shipment.status == "created" and shipment.packages
+                                    and matches_fedex_site(shipment, self.carrier.environment)
+                                    and not shipment.draft.get("inflow_sync")),
                 "shipping_workflow_status": order.shipping_workflow_status})
         # Keep former response keys for open browser tabs from before this deployment.
         # New clients use the flat orders list and choose a shipment recipient explicitly.
@@ -720,8 +723,8 @@ class ShipmentService:
         shipment = self.db.query(Shipment).filter_by(id=shipment_id).populate_existing().with_for_update().first()
         if not shipment or shipment.status != "created" or shipment.revision != revision or not shipment.packages:
             raise ConflictError("Refresh Shipping and review the saved labels first.")
-        if shipment.environment != self.carrier.environment or shipment.environment != "production":
-            raise ConflictError("Use the production site for FedEx handoff.")
+        if not matches_fedex_site(shipment, self.carrier.environment):
+            raise ConflictError("Open the site that created these FedEx labels to confirm handoff.")
         ids = shipment.draft.get("order_ids") or [shipment.order_id]
         if order_id not in ids or sorted(ids) != sorted(order_ids) or len(set(ids)) != len(ids):
             raise ConflictError("Review every order in this shipment before handoff.")

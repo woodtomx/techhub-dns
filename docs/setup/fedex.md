@@ -15,7 +15,7 @@ Dev and production run the same code. Each site reads its own private `backend/.
 | `FEDEX_ACCOUNT_NUMBER` | Test account | Shipping account |
 | `FEDEX_SHIPPER_JSON` | Sender address and phone | Same format, verify sender |
 
-See `backend/.env.example` for the sender format. Keep the existing dev settings. Set all production values together before reloading that site. The mode selects the FedEx endpoint. Site checks block mismatched settings before shipping or label printing. See [server setup](fedex-production-release.md) for initial deployment and printer pairing.
+See `backend/.env.example` for the sender format. Keep the existing dev settings. Set all production values together before reloading that site. The mode selects the FedEx endpoint. **Confirm handoff** updates the configured inFlow account in both environments, so reserve sandbox handoffs for test orders. Site checks block mismatched settings before shipping or label printing. See [server setup](fedex-production-release.md) for initial deployment and printer pairing.
 
 The FedEx project needs Ship API and Rates and Transit Times API access. Reload the web app after changing server settings. In **Settings → Overview → System status**, check the FedEx card. **Configured** means the settings loaded. Requesting a price in packing verifies OAuth and rate access.
 

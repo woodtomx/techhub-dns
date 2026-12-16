@@ -113,9 +113,11 @@ export default function Shipping() {
         <Tabs value={tab} onValueChange={value => setParams(current => { const next = new URLSearchParams(current); if (value === "history") next.set("tab", "history"); else next.delete("tab"); return next; }, { replace: true })}>
             <Dialog open={batch.length > 0} onOpenChange={open => { if (!open && !fedexHandoff.isPending) setBatch([]); }}>
                 <DialogContent>
-                    <DialogHeader><DialogTitle>Mark this FedEx shipment shipped?</DialogTitle></DialogHeader>
+                    <DialogHeader><DialogTitle>Mark shipment as shipped?</DialogTitle></DialogHeader>
                     <DialogDescription>
-                        Check that every box is labeled and handed to the carrier. This marks all listed orders Delivered in TechHub and sends their boxes and tracking to inFlow.
+                        {batch[0]?.shipment_environment === "sandbox"
+                            ? "FedEx sandbox. This writes tracking to the connected inFlow account and can fulfill the orders below. Confirm only if every order is safe to fulfill."
+                            : "Confirm that FedEx received every box. TechHub will mark these orders Delivered and send tracking to inFlow."}
                     </DialogDescription>
                     <p className="max-h-40 overflow-auto font-medium">{batch.map(row => row.order_number).join(" · ")}</p>
                     <DialogFooter>
@@ -177,7 +179,7 @@ export default function Shipping() {
                         {order.shipment_id && ["draft", "rejected"].includes(order.shipment_status ?? "") && <Button size="sm" variant="outline" aria-label={`Clear packing plan for ${order.order_number}`} onClick={() => setPlanToClear(order)}>Clear packing plan</Button>}
                         {!order.shipment_id ?
                             <Button size="sm" variant="outline" disabled={handoff.isPending} onClick={() => handoff.mutate(order.id)}>Mark Shipped</Button>
-                            : order.shipment_status === "created" && order.shipment_environment === "production" &&
+                            : order.shipment_status === "created" && order.can_handoff &&
                             ((order.shipment_size ?? 1) > orders.filter(row => row.shipment_id === order.shipment_id).length
                                 ? <span className="text-sm">Restore all orders in this shipment before handoff.</span>
                                 : <Button size="sm" variant="outline" disabled={fedexHandoff.isPending}

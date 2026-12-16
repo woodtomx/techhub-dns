@@ -1,6 +1,6 @@
 # FedEx shipping
 
-**Check the FedEx environment before creating labels.** FedEx charges the account when it scans the package label. Creating or printing a label alone does not incur a shipping charge. See [FedEx’s guidance on unused labels](https://www.fedex.com/en-us/shipping/create-shipping-label.html). Dev uses sandbox labels that cannot be used for delivery.
+**Check the FedEx environment before creating labels.** FedEx charges the account when it scans the package label. Creating or printing a label alone does not incur a shipping charge. See [FedEx’s guidance on unused labels](https://www.fedex.com/en-us/shipping/create-shipping-label.html). **Mark Shipped writes to the connected inFlow account in both environments.** Use only designated test orders with sandbox labels. These labels are invalid for delivery.
 
 ## Staff workflow
 
@@ -9,8 +9,8 @@
 3. **Check weights.** TechHub adds the unit weights in each box. Empty boxes are omitted. Each package must weigh more than zero and at most 150 lb, with up to 40 packages per shipment. Ask an admin to [resolve missing weights](#product-names-skus-and-saved-weights).
 4. **Choose a recipient.** Compare the original order details with the saved FedEx contact. Check the street, suite, ZIP and phone. Only an admin can enter a one-off address. That address stays with the shipment.
 5. **Review the rate.** Select **Save packing & review totals**, then **Get FedEx prices**. TechHub selects the lowest eligible US account rate for the full shipment. If FedEx quotes other services, an admin can select **Override FedEx service** and choose a service by name and price. For example, select **FedEx Priority Overnight** for an urgent shipment when available. Clear the override or refresh prices to return to the lowest rate. The override applies only to this shipment. Check the service and estimate before creating labels. Estimates over $100 require an extra confirmation. A quote expires after 15 minutes or a ship-date change. Refresh the quote after changing packing or recipient details.
-6. **Create labels.** Choose **Review live FedEx shipment** and check the address and total before **Create FedEx labels**. If label creation is disabled, ask the server owner to verify approval. Each box gets a tracking number and a 4 × 6 print job. Check the physical output against each box.
-7. **Record handoff.** At carrier handoff, choose **Ready orders → Mark Shipped** on any member of the production shipment. Review every listed order and select **Confirm handoff** once. Verify the [inFlow result](#inflow-ship-tab).
+6. **Create labels.** Choose **Review FedEx shipment** and check the address and total before **Create FedEx labels**. If label creation is disabled, ask the server owner to verify approval. Each box gets a tracking number and a 4 × 6 print job. Check the physical output against each box.
+7. **Record handoff.** At carrier handoff, choose **Ready orders → Mark Shipped** on any order in the shipment. Review every listed order and select **Confirm handoff** once. Verify the [inFlow result](#inflow-ship-tab).
 
 Rates use product weights only. FedEx can adjust charges for dimensional weight. The app assumes an existing scheduled pickup and does not book a pickup.
 
@@ -26,7 +26,7 @@ Before saving, use **Back to order selection** to change the batch. After saving
 
 ## inFlow Ship tab
 
-Creating or reprinting a label leaves inFlow unchanged. Confirming handoff records **Delivered** in TechHub, then sends the carrier, handoff date, quantities, serials and tracking to inFlow. Delivered means the carrier received the shipment. It does not confirm arrival at the destination.
+Creating or reprinting a label leaves inFlow unchanged. For existing labels, use **Mark Shipped** in **Ready orders** without creating more labels. Confirming handoff records **Delivered** in TechHub, then sends the carrier, handoff date, quantities, serials and tracking to inFlow. Delivered means the carrier received the shipment. It does not confirm arrival at the destination.
 
 | Box | Contents | Orders that receive this tracking number |
 | --- | --- | --- |

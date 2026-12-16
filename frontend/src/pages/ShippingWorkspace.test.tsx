@@ -205,7 +205,8 @@ it("shows the Ship tab preview for each sandbox box without a write button", asy
     vi.mocked(shippingApi.workspace).mockResolvedValue(saved);
     openWorkspace();
     const preview = within(await screen.findByRole("region", { name: "inFlow shipping" }));
-    expect(preview.getByText(/No orders were updated/)).toBeInTheDocument();
+    expect(preview.getByRole("link", { name: "Ready orders" })).toHaveAttribute("href", "/shipping");
+    expect(preview.getByText(/Mark Shipped to update inFlow/)).toBeInTheDocument();
     expect(preview.getByText("111")).toBeInTheDocument();
     expect(preview.getByText("222")).toBeInTheDocument();
     expect(preview.queryByRole("button")).toBeNull();
@@ -239,14 +240,16 @@ it("creates a sandbox label without a test sync option even for admins", async (
     vi.mocked(shippingApi.workspace).mockResolvedValue(saved);
     vi.mocked(shippingApi.create).mockResolvedValue(savedWorkspace("created").shipment!);
     const user = openWorkspace();
-    await user.click(await screen.findByRole("button", { name: "Create FedEx sandbox shipment & print labels" }));
+    await user.click(await screen.findByRole("button", { name: "Review FedEx shipment" }));
     expect(screen.queryByRole("checkbox", { name: /Sync test orders to inFlow/ })).toBeNull();
-    await user.click(screen.getByRole("button", { name: "Create test shipment" }));
+    await user.click(screen.getByRole("button", { name: "Create FedEx labels" }));
     expect(shippingApi.create).toHaveBeenCalledWith("order-1", 7, false, undefined, undefined);
 });
 
-it("retries only inFlow when FedEx has already created the labels", async () => {
+it("retries only inFlow after the handoff was recorded", async () => {
     const saved = savedWorkspace("created");
+    saved.config = { ...saved.config, environment: "production" };
+    saved.shipment!.handoff_recorded = true;
     saved.shipment!.environment = "production";
     saved.shipment!.inflow_orders = [{ number: "TH-EXAMPLE", status: "failed", boxes: [], error: "Check picks" }];
     vi.mocked(shippingApi.workspace).mockResolvedValue(saved);
@@ -356,7 +359,7 @@ it.each([false, true])("requires server permission and confirmation for a live s
     vi.mocked(shippingApi.workspace).mockResolvedValue(saved);
     vi.mocked(shippingApi.create).mockResolvedValue(savedWorkspace("created").shipment!);
     const user = openWorkspace();
-    const button = await screen.findByRole("button", { name: "Review live FedEx shipment" });
+    const button = await screen.findByRole("button", { name: "Review FedEx shipment" });
     await user.click(button);
     expect(shippingApi.create).not.toHaveBeenCalled();
     if (!enabled) {
@@ -402,11 +405,27 @@ it("lets admins reset or confirm an overnight quote with its own price warning",
     await user.click(toggle);
     await user.selectOptions(select(), "PRIORITY_OVERNIGHT");
     expect(select()).toHaveDisplayValue(/Priority Overnight.*121.50/);
-    await user.click(screen.getByRole("button", { name: "Create FedEx sandbox shipment & print labels" }));
+    await user.click(screen.getByRole("button", { name: "Review FedEx shipment" }));
     const dialog = screen.getByRole("dialog");
     expect(dialog).toHaveTextContent("Hey, are you sure?");
     expect(dialog).toHaveTextContent("Priority Overnight (estimated $121.50)");
     expect(shippingApi.create).not.toHaveBeenCalled();
-    await user.click(within(dialog).getByRole("button", { name: "Yes, create shipment" }));
+    await user.click(within(dialog).getByRole("button", { name: "Create FedEx labels" }));
     expect(shippingApi.create).toHaveBeenCalledWith("order-1", 7, true, undefined, "PRIORITY_OVERNIGHT");
+});
+
+it.each(["sandbox", "production"])("offers inFlow-only retry after a confirmed %s handoff", async environment => {
+    const saved = savedWorkspace("created");
+    saved.config = { ...saved.config, environment };
+    const shipment = saved.shipment!;
+    shipment.environment = environment;
+    shipment.handoff_recorded = true;
+    shipment.inflow_orders = [{ number: "TH-EXAMPLE", status: "failed", error: "Picking is active", boxes: [] }];
+    vi.mocked(shippingApi.workspace).mockResolvedValue(saved);
+    vi.mocked(shippingApi.retryInflow).mockResolvedValue(shipment);
+    const user = openWorkspace();
+    await user.click(await screen.findByRole("button", { name: "Retry inFlow only" }));
+    expect(shippingApi.retryInflow).toHaveBeenCalledWith("order-1", 7);
+    expect(shippingApi.create).not.toHaveBeenCalled();
+    expect(shippingApi.print).not.toHaveBeenCalled();
 });
